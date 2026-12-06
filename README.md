@@ -1,0 +1,81 @@
+# Bidi Studio — Boutique en ligne
+
+Boutique en ligne de Bidi Studio, déco & accessoires en argile faits main à Ariana, Tunis.
+Site en HTML/CSS/JS avec un petit serveur Node.js (comptes clients, commandes, paiement
+à la livraison ou en ligne via Konnect, atelier sur mesure). Les commandes peuvent aussi
+partir sur WhatsApp (+216 27 522 296).
+
+## Pages
+
+| Adresse               | Page                                        |
+|-----------------------|---------------------------------------------|
+| `/`                  | Accueil (slider, catégories, nouveautés…)   |
+| `/boutique`          | Tous les produits (filtres, tri, pagination)|
+| `/boutique/<cat>`    | Une catégorie                               |
+| `/nouveautes`        | Produits `isNew: true`                      |
+| `/promotions`        | Produits avec `oldPrice`                    |
+| `/produit/<id>`      | Fiche produit                               |
+| `/favoris`           | Favoris du visiteur                         |
+| `/recherche/<texte>` | Résultats de recherche                      |
+| `/a-propos`, `/faq` | Notre histoire, Aide & FAQ                  |
+
+## Lancer en local
+
+Il faut Node.js 22.13 ou plus récent (aucune base de données à installer : SQLite est intégré).
+
+```sh
+npm install        # une seule fois
+npm start          # puis ouvrir http://localhost:8080
+```
+
+Réglages dans le fichier `.env` (copie de `.env.example`) :
+- `ADMIN_EMAILS` : votre email → créez un compte avec cet email puis allez sur `/admin` pour gérer les commandes.
+- `DELIVERY_FEE` / `FREE_SHIPPING_FROM` : frais de livraison et seuil de livraison offerte (TND).
+- `KONNECT_API_KEY`, `KONNECT_WALLET_ID`, `KONNECT_ENV` : paiement en ligne (voir plus bas).
+
+
+## Comptes, commandes et paiement
+
+- **Comptes clients** : inscription, connexion, profil + adresse, historique et suivi des commandes (`/compte`).
+  Commander sans compte reste possible ; ces commandes sont rattachées au compte créé plus tard avec le même email.
+- **Paiement à la livraison** (espèces) ou **paiement en ligne** via [Konnect](https://konnect.network) :
+  carte bancaire, e-DINAR, wallet. Le serveur recalcule toujours les prix depuis `js/products.js`
+  et revérifie chaque paiement auprès de Konnect avant de marquer une commande « payée ».
+- Les articles « prix sur demande » (`price: null`) ne peuvent être payés qu'à la livraison.
+- **Administration** (`/admin`) : liste des commandes, changement de statut (nouvelle → confirmée → expédiée → livrée)
+  et de l'état de paiement, contact du client sur WhatsApp.
+- **Atelier sur mesure** (`/sur-mesure`) : le client choisit une pièce et une couleur, dessine dessus
+  (pinceau, gomme, tampons, texte), ajoute une photo d'inspiration et envoie sa demande. Vous la retrouvez dans
+  `/admin` → « Sur mesure » avec le dessin : fixez un devis et un statut, le client les voit dans son compte.
+- Les données sont dans `data/shop.db` et les dessins/photos dans `data/uploads/` : **sauvegardez le dossier `data/`**.
+
+### Activer le vrai paiement Konnect
+
+1. Créez un compte marchand sur https://dashboard.konnect.network (test : https://dashboard.sandbox.konnect.network).
+2. Récupérez la clé API et l'identifiant de wallet, puis mettez-les dans `.env`.
+3. Testez avec `KONNECT_ENV=sandbox` et les cartes de test Konnect, puis passez à `KONNECT_ENV=production`.
+
+Sans clé, en local, un **faux paiement de test** s'affiche (rien n'est débité). En production (`NODE_ENV=production`)
+sans clé, le paiement en ligne est simplement désactivé.
+
+## Mise en ligne
+
+Le site a maintenant besoin d'un hébergement **Node.js** (Render, Railway, Fly.io, un VPS…), plus seulement un hébergement statique.
+Mettez `BASE_URL=https://votre-domaine.tn` et `NODE_ENV=production` dans les variables d'environnement, et
+gardez le dossier `data/` sur un disque persistant.
+
+## Modifier les produits
+
+Tout est dans `js/products.js` (catégories + produits, explications en haut du fichier).
+Mettez les photos dans `images/` (format carré ou 4:5, ~1200 px) et indiquez-les dans `images: [...]`.
+Une 2e photo s'affiche au survol de la carte produit.
+
+Les 29 produits viennent des photos Instagram (`images/bidi.studio.tn/`, originaux non modifiés),
+optimisées dans `images/products/`. Les prix sont à `null` → « Prix sur demande » : remplacez par le vrai prix (ex. `price: 45`).
+Le dossier `images/bidi.studio.tn/` (28 Mo) n'est pas utilisé par le site : inutile de le mettre en ligne.
+
+## Réglages
+
+En haut de `js/app.js` : numéro WhatsApp, messages du bandeau, diapositives du slider,
+et `FREE_SHIPPING_FROM` (ex. `150` pour afficher « livraison offerte dès 150 TND » + barre de progression dans le panier).
+

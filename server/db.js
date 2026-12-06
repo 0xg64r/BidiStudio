@@ -1,0 +1,103 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const file = process.env.DB_FILE || resolve(root, "data/shop.db");
+mkdirSync(dirname(file), { recursive: true });
+
+export const db = new DatabaseSync(file);
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+
+  CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    phone         TEXT NOT NULL DEFAULT '',
+    city          TEXT NOT NULL DEFAULT '',
+    address       TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token      TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS orders (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    number           TEXT UNIQUE,
+    access_token     TEXT NOT NULL,
+    user_id          INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    name             TEXT NOT NULL,
+    email            TEXT NOT NULL DEFAULT '',
+    phone            TEXT NOT NULL,
+    city             TEXT NOT NULL,
+    address          TEXT NOT NULL,
+    note             TEXT NOT NULL DEFAULT '',
+    payment_method   TEXT NOT NULL CHECK (payment_method IN ('cash', 'online')),
+    payment_status   TEXT NOT NULL DEFAULT 'unpaid' CHECK (payment_status IN ('unpaid', 'pending', 'paid', 'failed', 'refunded')),
+    status           TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'confirmed', 'shipped', 'delivered', 'cancelled')),
+    subtotal         INTEGER NOT NULL,
+    delivery_fee     INTEGER NOT NULL,
+    total            INTEGER NOT NULL,
+    has_unpriced     INTEGER NOT NULL DEFAULT 0,
+    payment_ref      TEXT,
+    paid_at          TEXT,
+    created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS orders_user ON orders(user_id);
+  CREATE INDEX IF NOT EXISTS orders_ref ON orders(payment_ref);
+
+  CREATE TABLE IF NOT EXISTS custom_requests (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    number         TEXT UNIQUE,
+    access_token   TEXT NOT NULL,
+    user_id        INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    name           TEXT NOT NULL,
+    email          TEXT NOT NULL DEFAULT '',
+    phone          TEXT NOT NULL,
+    city           TEXT NOT NULL DEFAULT '',
+    product_type   TEXT NOT NULL,
+    base_color     TEXT NOT NULL DEFAULT '',
+    motifs         TEXT NOT NULL DEFAULT '[]',
+    text_to_write  TEXT NOT NULL DEFAULT '',
+    details        TEXT NOT NULL DEFAULT '',
+    qty            INTEGER NOT NULL DEFAULT 1,
+    budget         TEXT NOT NULL DEFAULT '',
+    deadline       TEXT NOT NULL DEFAULT '',
+    sketch_file    TEXT,
+    reference_file TEXT,
+    status         TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'quoted', 'accepted', 'in_progress', 'done', 'cancelled')),
+    quote          INTEGER,
+    admin_note     TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS custom_user ON custom_requests(user_id);
+
+  CREATE TABLE IF NOT EXISTS order_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id    INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    product_id  TEXT NOT NULL,
+    ref         TEXT NOT NULL DEFAULT '',
+    name        TEXT NOT NULL,
+    image       TEXT NOT NULL DEFAULT '',
+    unit_price  INTEGER,
+    qty         INTEGER NOT NULL,
+    color       TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT ''
+  );
+`);
+
+export function tx(fn) {
+  db.exec("BEGIN");
+  try { const r = fn(); db.exec("COMMIT"); return r; }
+  catch (e) { db.exec("ROLLBACK"); throw e; }
+}

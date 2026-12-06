@@ -1,0 +1,435 @@
+import express from "express";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, writeFileSync, existsSync } from "node:fs";
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { db, tx } from "./db.js";
+import { catalog, toMillimes, hasPrice } from "./catalog.js";
+import {
+  hashPassword, checkLogin, createSession, destroySession, loadUser,
+  requireUser, requireAdmin, publicUser, isAdmin, verifyPassword,
+} from "./auth.js";
+import { paymentMode, initPayment, getPayment } from "./konnect.js";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const PORT = Number(process.env.PORT || 8080);
+const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, "");
+const DELIVERY_FEE = toMillimes(process.env.DELIVERY_FEE ?? 7);
+const FREE_FROM = process.env.FREE_SHIPPING_FROM ? toMillimes(process.env.FREE_SHIPPING_FROM) : null;
+
+const app = express();
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+
+app.use((req, res, next) => {
+  res.set({
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-Frame-Options": "SAMEORIGIN",
+  });
+  next();
+});
+
+const statics = { maxAge: "1h" };
+app.use("/css", express.static(resolve(root, "css"), statics));
+app.use("/js", express.static(resolve(root, "js"), statics));
+app.use("/images", express.static(resolve(root, "images"), { ...statics, maxAge: "7d" }));
+app.get(["/", "/index.html"], (_req, res) => res.sendFile(resolve(root, "index.html")));
+
+const api = express.Router();
+app.use("/api", api);
+const jsonSmall = express.json({ limit: "64kb" }), jsonLarge = express.json({ limit: "9mb" });
+api.use((req, res, next) => (req.method === "POST" && req.path === "/custom-requests" ? jsonLarge : jsonSmall)(req, res, next));
+api.use(loadUser);
+api.post("/payments/mock/:number/done", (req, res) => mockDone(req, res));
+api.use((req, res, next) => {
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method) && !req.is("application/json")) {
+    return res.status(415).json({ error: "Format non supporté." });
+  }
+  next();
+});
+
+const clean = (v, max = 200) => String(v ?? "").trim().slice(0, max);
+const isEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e);
+const isPhone = (p) => p.replace(/\D/g, "").length >= 8;
+const bad = (res, error, code = 400) => res.status(code).json({ error });
+
+const hits = new Map();
+function limit(key, max, windowMs) {
+  const now = Date.now();
+  const h = (hits.get(key) || []).filter((t) => now - t < windowMs);
+  h.push(now); hits.set(key, h);
+  return h.length > max;
+}
+setInterval(() => hits.clear(), 3600e3).unref();
+
+api.get("/config", (_req, res) => {
+  res.json({
+    paymentMode: paymentMode(),
+    deliveryFee: DELIVERY_FEE / 1000,
+    freeShippingFrom: FREE_FROM === null ? null : FREE_FROM / 1000,
+  });
+});
+
+api.post("/auth/register", (req, res) => {
+  if (limit(`reg:${req.ip}`, 10, 3600e3)) return bad(res, "Trop de tentatives, réessayez plus tard.", 429);
+  const name = clean(req.body.name, 80), email = clean(req.body.email, 120).toLowerCase(), password = String(req.body.password || "");
+  const phone = clean(req.body.phone, 30);
+  if (!name) return bad(res, "Indiquez votre nom.");
+  if (!isEmail(email)) return bad(res, "Adresse email invalide.");
+  if (password.length < 8) return bad(res, "Le mot de passe doit contenir au moins 8 caractères.");
+  if (db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) return bad(res, "Un compte existe déjà avec cet email.", 409);
+  const { lastInsertRowid } = db.prepare("INSERT INTO users (email, password_hash, name, phone) VALUES (?, ?, ?, ?)")
+    .run(email, hashPassword(password), name, phone);
+  const id = Number(lastInsertRowid);
+  db.prepare("UPDATE orders SET user_id = ? WHERE user_id IS NULL AND lower(email) = ?").run(id, email);
+  db.prepare("UPDATE custom_requests SET user_id = ? WHERE user_id IS NULL AND lower(email) = ?").run(id, email);
+  const last = db.prepare("SELECT phone, city, address FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").get(id);
+  if (last) db.prepare("UPDATE users SET phone = COALESCE(NULLIF(phone, ''), ?), city = ?, address = ? WHERE id = ?").run(last.phone, last.city, last.address, id);
+  createSession(res, id);
+  res.status(201).json({ user: publicUser(db.prepare("SELECT * FROM users WHERE id = ?").get(id)) });
+});
+
+api.post("/auth/login", (req, res) => {
+  if (limit(`login:${req.ip}`, 20, 15 * 60e3)) return bad(res, "Trop de tentatives, réessayez dans quelques minutes.", 429);
+  const email = clean(req.body.email, 120).toLowerCase();
+  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
+  if (!checkLogin(user, String(req.body.password || ""))) return bad(res, "Email ou mot de passe incorrect.", 401);
+  createSession(res, user.id);
+  res.json({ user: publicUser(user) });
+});
+
+api.post("/auth/logout", (req, res) => { destroySession(req, res); res.json({ ok: true }); });
+
+api.get("/me", (req, res) => res.json({ user: publicUser(req.user) }));
+
+api.put("/me", requireUser, (req, res) => {
+  const name = clean(req.body.name, 80);
+  if (!name) return bad(res, "Indiquez votre nom.");
+  db.prepare("UPDATE users SET name = ?, phone = ?, city = ?, address = ? WHERE id = ?")
+    .run(name, clean(req.body.phone, 30), clean(req.body.city, 80), clean(req.body.address, 200), req.user.id);
+  res.json({ user: publicUser(db.prepare("SELECT * FROM users WHERE id = ?").get(req.user.id)) });
+});
+
+api.put("/me/password", requireUser, (req, res) => {
+  const next = String(req.body.next || "");
+  if (!verifyPassword(String(req.body.current || ""), req.user.password_hash)) return bad(res, "Mot de passe actuel incorrect.", 401);
+  if (next.length < 8) return bad(res, "Le nouveau mot de passe doit contenir au moins 8 caractères.");
+  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(next), req.user.id);
+  res.json({ ok: true });
+});
+
+function orderJSON(o, withToken = false) {
+  const items = db.prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id").all(o.id);
+  return {
+    number: o.number, status: o.status, paymentMethod: o.payment_method, paymentStatus: o.payment_status,
+    name: o.name, email: o.email, phone: o.phone, city: o.city, address: o.address, note: o.note,
+    subtotal: o.subtotal / 1000, deliveryFee: o.delivery_fee / 1000, total: o.total / 1000, hasUnpriced: !!o.has_unpriced,
+    createdAt: o.created_at, paidAt: o.paid_at,
+    items: items.map((i) => ({ productId: i.product_id, ref: i.ref, name: i.name, image: i.image, unitPrice: i.unit_price === null ? null : i.unit_price / 1000, qty: i.qty, color: i.color, note: i.note })),
+    ...(withToken ? { accessToken: o.access_token } : {}),
+  };
+}
+
+function findOrderFor(req) {
+  const o = db.prepare("SELECT * FROM orders WHERE number = ?").get(clean(req.params.number, 40));
+  if (!o) return null;
+  const owner = req.user && o.user_id === req.user.id;
+  const tokenOk = req.query.t && String(req.query.t) === o.access_token;
+  return owner || tokenOk || isAdmin(req.user) ? o : null;
+}
+
+api.post("/orders", async (req, res) => {
+  if (limit(`order:${req.ip}`, 30, 3600e3)) return bad(res, "Trop de commandes, réessayez plus tard.", 429);
+  const c = req.body.customer || {};
+  const customer = {
+    name: clean(c.name, 80), email: clean(c.email, 120).toLowerCase(), phone: clean(c.phone, 30),
+    city: clean(c.city, 80), address: clean(c.address, 200), note: clean(c.note, 500),
+  };
+  if (!customer.name) return bad(res, "Indiquez votre nom.");
+  if (!isPhone(customer.phone)) return bad(res, "Numéro de téléphone invalide.");
+  if (!customer.city || !customer.address) return bad(res, "Indiquez votre ville et votre adresse de livraison.");
+  if (customer.email && !isEmail(customer.email)) return bad(res, "Adresse email invalide.");
+  if (!customer.email && req.user) customer.email = req.user.email;
+
+  const method = req.body.paymentMethod === "online" ? "online" : "cash";
+  const products = catalog();
+  const rawItems = Array.isArray(req.body.items) ? req.body.items.slice(0, 50) : [];
+  const items = [];
+  for (const it of rawItems) {
+    const p = products.get(String(it.id));
+    const qty = Math.floor(Number(it.qty));
+    if (!p) return bad(res, "Un article de votre panier n'existe plus. Merci de rafraîchir la page.");
+    if (p.soldOut) return bad(res, `« ${p.name} » est épuisé.`);
+    if (!(qty >= 1 && qty <= 20)) return bad(res, "Quantité invalide.");
+    const color = clean(it.color, 40);
+    if (color && p.colors?.length && !p.colors.some((x) => x.name === color)) return bad(res, `Couleur invalide pour « ${p.name} ».`);
+    items.push({ p, qty, color, note: clean(it.note, 120), unit: hasPrice(p) ? toMillimes(p.price) : null });
+  }
+  if (!items.length) return bad(res, "Votre panier est vide.");
+
+  const hasUnpriced = items.some((i) => i.unit === null);
+  if (method === "online") {
+    if (paymentMode() === "off") return bad(res, "Le paiement en ligne n'est pas disponible pour le moment.");
+    if (hasUnpriced) return bad(res, "Certains articles sont « prix sur demande » : choisissez le paiement à la livraison.");
+  }
+  const subtotal = items.reduce((s, i) => s + (i.unit ?? 0) * i.qty, 0);
+  const delivery = FREE_FROM !== null && subtotal >= FREE_FROM && !hasUnpriced ? 0 : DELIVERY_FEE;
+  const total = subtotal + delivery;
+  if (method === "online" && total <= 0) return bad(res, "Montant invalide.");
+
+  const order = tx(() => {
+    const r = db.prepare(`INSERT INTO orders (access_token, user_id, name, email, phone, city, address, note, payment_method, subtotal, delivery_fee, total, has_unpriced)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      randomBytes(18).toString("base64url"), req.user?.id ?? null, customer.name, customer.email, customer.phone,
+      customer.city, customer.address, customer.note, method, subtotal, delivery, total, hasUnpriced ? 1 : 0);
+    const id = Number(r.lastInsertRowid);
+    db.prepare("UPDATE orders SET number = ? WHERE id = ?").run(`BS-${String(1000 + id)}`, id);
+    const ins = db.prepare("INSERT INTO order_items (order_id, product_id, ref, name, image, unit_price, qty, color, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    for (const i of items) ins.run(id, i.p.id, i.p.ref || "", i.p.name, i.p.images?.[0] || "", i.unit, i.qty, i.color, i.note);
+    if (req.user && !req.user.address) {
+      db.prepare("UPDATE users SET phone = COALESCE(NULLIF(phone, ''), ?), city = ?, address = ? WHERE id = ?")
+        .run(customer.phone, customer.city, customer.address, req.user.id);
+    }
+    return db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+  });
+
+  const out = { order: orderJSON(order, true) };
+  if (method === "online") {
+    try { out.payUrl = await startPayment(order); }
+    catch (e) {
+      console.error("[paiement]", e.message);
+      out.paymentError = "Le paiement en ligne n'a pas pu démarrer. Vous pouvez réessayer depuis la page de la commande.";
+    }
+  }
+  out.order = orderJSON(db.prepare("SELECT * FROM orders WHERE id = ?").get(order.id), true);
+  res.status(201).json(out);
+});
+
+async function startPayment(order) {
+  if (paymentMode() === "mock") {
+    db.prepare("UPDATE orders SET payment_status = 'pending', payment_ref = ?, updated_at = datetime('now') WHERE id = ?").run(`mock_${order.number}`, order.id);
+    return `${BASE_URL}/api/payments/mock/${order.number}?t=${order.access_token}`;
+  }
+  const { payUrl, paymentRef } = await initPayment({ order, baseUrl: BASE_URL });
+  db.prepare("UPDATE orders SET payment_status = 'pending', payment_ref = ?, updated_at = datetime('now') WHERE id = ?").run(paymentRef, order.id);
+  return payUrl;
+}
+
+api.get("/orders/:number", (req, res) => {
+  const o = findOrderFor(req);
+  if (!o) return bad(res, "Commande introuvable.", 404);
+  res.json({ order: orderJSON(o) });
+});
+
+api.post("/orders/:number/pay", async (req, res) => {
+  const o = findOrderFor(req);
+  if (!o) return bad(res, "Commande introuvable.", 404);
+  if (o.payment_method !== "online" || o.payment_status === "paid" || o.status === "cancelled") return bad(res, "Cette commande ne peut pas être payée en ligne.");
+  try { res.json({ payUrl: await startPayment(o) }); }
+  catch (e) { console.error("[paiement]", e.message); bad(res, "Le paiement en ligne n'a pas pu démarrer. Réessayez plus tard.", 502); }
+});
+
+api.get("/me/orders", requireUser, (req, res) => {
+  const rows = db.prepare("SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 100").all(req.user.id);
+  res.json({ orders: rows.map((o) => orderJSON(o)) });
+});
+
+api.get("/payments/konnect/webhook", async (req, res) => {
+  const ref = clean(req.query.payment_ref, 100);
+  const o = ref && db.prepare("SELECT * FROM orders WHERE payment_ref = ?").get(ref);
+  if (!o) return res.redirect(303, "/");
+  try {
+    const p = await getPayment(ref);
+    if (p.paid && Number(p.reached ?? p.amount) >= o.total && (!p.orderId || p.orderId === o.number)) markPaid(o);
+    else if (o.payment_status !== "paid") db.prepare("UPDATE orders SET payment_status = 'failed', updated_at = datetime('now') WHERE id = ?").run(o.id);
+  } catch (e) { console.error("[webhook]", e.message); }
+  res.redirect(303, `/commande/${o.number}?t=${o.access_token}&retour=1`);
+});
+
+function markPaid(o) {
+  db.prepare("UPDATE orders SET payment_status = 'paid', paid_at = COALESCE(paid_at, datetime('now')), status = CASE WHEN status = 'new' THEN 'confirmed' ELSE status END, updated_at = datetime('now') WHERE id = ?").run(o.id);
+}
+
+api.get("/payments/mock/:number", (req, res) => {
+  if (paymentMode() !== "mock") return res.status(404).end();
+  const o = findOrderFor(req);
+  if (!o) return res.status(404).send("Commande introuvable");
+  const t = encodeURIComponent(req.query.t || "");
+  res.type("html").send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Paiement de test</title>
+<body style="font-family:system-ui;background:#f3ede5;display:grid;place-items:center;min-height:100vh;margin:0">
+<div style="background:#fff;padding:2rem;border-radius:16px;max-width:380px;width:90%;text-align:center;box-shadow:0 10px 30px #0001">
+<p style="color:#b45309;font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.1em">Mode test — aucun vrai paiement</p>
+<h2 style="margin:.3rem 0">Commande ${o.number}</h2><p style="font-size:1.6rem;margin:.5rem 0 1.5rem"><b>${(o.total / 1000).toFixed(3).replace(".", ",")} TND</b></p>
+<p style="color:#666;font-size:.9rem">Avec une clé Konnect, le client verrait ici la page de paiement Konnect (carte bancaire, e-DINAR, wallet).</p>
+<form method="post" action="/api/payments/mock/${o.number}/done?t=${t}&ok=1"><button style="width:100%;padding:.9rem;border:0;border-radius:99px;background:#1f9d55;color:#fff;font-size:1rem;cursor:pointer">Simuler un paiement réussi</button></form>
+<form method="post" action="/api/payments/mock/${o.number}/done?t=${t}&ok=0" style="margin-top:.6rem"><button style="width:100%;padding:.9rem;border:1px solid #ccc;border-radius:99px;background:#fff;font-size:1rem;cursor:pointer">Simuler un échec</button></form>
+</div></body>`);
+});
+function mockDone(req, res) {
+  if (paymentMode() !== "mock") return res.status(404).end();
+  const o = findOrderFor(req);
+  if (!o) return res.status(404).send("Commande introuvable");
+  if (req.query.ok === "1") markPaid(o);
+  else db.prepare("UPDATE orders SET payment_status = 'failed', updated_at = datetime('now') WHERE id = ?").run(o.id);
+  res.redirect(303, `/commande/${o.number}?t=${o.access_token}&retour=1`);
+}
+
+api.get("/admin/orders", requireAdmin, (req, res) => {
+  const status = clean(req.query.status, 20);
+  const rows = status
+    ? db.prepare("SELECT * FROM orders WHERE status = ? ORDER BY id DESC LIMIT 500").all(status)
+    : db.prepare("SELECT * FROM orders ORDER BY id DESC LIMIT 500").all();
+  const stats = db.prepare(`SELECT
+      COUNT(*) AS orders,
+      SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS pending,
+      SUM(CASE WHEN payment_status = 'paid' THEN total ELSE 0 END) AS paid,
+      (SELECT COUNT(*) FROM users) AS customers
+    FROM orders`).get();
+  res.json({ orders: rows.map((o) => orderJSON(o)), stats: { ...stats, paid: (stats.paid || 0) / 1000 } });
+});
+
+api.patch("/admin/orders/:number", requireAdmin, (req, res) => {
+  const o = db.prepare("SELECT * FROM orders WHERE number = ?").get(clean(req.params.number, 40));
+  if (!o) return bad(res, "Commande introuvable.", 404);
+  const status = req.body.status, pay = req.body.paymentStatus;
+  if (status && !["new", "confirmed", "shipped", "delivered", "cancelled"].includes(status)) return bad(res, "Statut invalide.");
+  if (pay && !["unpaid", "pending", "paid", "failed", "refunded"].includes(pay)) return bad(res, "Statut de paiement invalide.");
+  db.prepare(`UPDATE orders SET status = COALESCE(?, status), payment_status = COALESCE(?, payment_status),
+    paid_at = CASE WHEN ? = 'paid' THEN COALESCE(paid_at, datetime('now')) ELSE paid_at END, updated_at = datetime('now') WHERE id = ?`)
+    .run(status || null, pay || null, pay || null, o.id);
+  res.json({ order: orderJSON(db.prepare("SELECT * FROM orders WHERE id = ?").get(o.id)) });
+});
+
+const UPLOADS = resolve(root, process.env.UPLOADS_DIR || "data/uploads");
+mkdirSync(UPLOADS, { recursive: true });
+const CUSTOM_TYPES = ["set", "etui", "vide-poche", "porte-cles", "autre"];
+const CUSTOM_STATUS = ["new", "quoted", "accepted", "in_progress", "done", "cancelled"];
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function saveImage(dataUrl, maxBytes) {
+  if (!dataUrl) return null;
+  const m = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl));
+  if (!m) throw Object.assign(new Error("Image invalide."), { status: 400 });
+  const buf = Buffer.from(m[2], "base64");
+  if (buf.length > maxBytes) throw Object.assign(new Error("Image trop lourde."), { status: 413 });
+  const isPng = buf.subarray(0, 8).equals(PNG_SIG);
+  const isJpg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  if (!isPng && !isJpg) throw Object.assign(new Error("Format d'image non supporté."), { status: 400 });
+  const name = `${randomBytes(16).toString("hex")}.${isPng ? "png" : "jpg"}`;
+  writeFileSync(resolve(UPLOADS, name), buf);
+  return name;
+}
+
+function customJSON(r, withToken = false) {
+  return {
+    number: r.number, status: r.status, createdAt: r.created_at,
+    name: r.name, email: r.email, phone: r.phone, city: r.city,
+    productType: r.product_type, baseColor: r.base_color, motifs: JSON.parse(r.motifs || "[]"),
+    text: r.text_to_write, details: r.details, qty: r.qty, budget: r.budget, deadline: r.deadline,
+    hasSketch: !!r.sketch_file, hasReference: !!r.reference_file,
+    quote: r.quote === null ? null : r.quote / 1000, adminNote: r.admin_note,
+    ...(withToken ? { accessToken: r.access_token } : {}),
+  };
+}
+function findCustomFor(req) {
+  const r = db.prepare("SELECT * FROM custom_requests WHERE number = ?").get(clean(req.params.number, 40));
+  if (!r) return null;
+  const ok = (req.user && r.user_id === req.user.id) || (req.query.t && String(req.query.t) === r.access_token) || isAdmin(req.user);
+  return ok ? r : null;
+}
+
+api.post("/custom-requests", (req, res) => {
+  if (limit(`custom:${req.ip}`, 10, 3600e3)) return bad(res, "Trop de demandes, réessayez plus tard.", 429);
+  const b = req.body || {}, c = b.customer || {};
+  const name = clean(c.name, 80), phone = clean(c.phone, 30), email = clean(c.email, 120).toLowerCase() || (req.user?.email ?? "");
+  if (!name) return bad(res, "Indiquez votre nom.");
+  if (!isPhone(phone)) return bad(res, "Numéro de téléphone invalide.");
+  if (email && !isEmail(email)) return bad(res, "Adresse email invalide.");
+  const type = CUSTOM_TYPES.includes(b.productType) ? b.productType : null;
+  if (!type) return bad(res, "Choisissez le type de pièce.");
+  const motifs = (Array.isArray(b.motifs) ? b.motifs : []).slice(0, 20).map((m) => clean(m, 40)).filter(Boolean);
+  const details = clean(b.details, 2000), text = clean(b.text, 120);
+  if (!b.sketch && !b.reference && !details && !text && !motifs.length) return bad(res, "Dessinez ou décrivez votre idée pour que nous puissions la réaliser.");
+  const qty = Math.min(50, Math.max(1, Math.floor(Number(b.qty) || 1)));
+  let sketch = null, reference = null;
+  try {
+    sketch = saveImage(b.sketch, 4 * 1024 * 1024);
+    reference = saveImage(b.reference, 3 * 1024 * 1024);
+  } catch (e) { return bad(res, e.message, e.status || 400); }
+  const r = tx(() => {
+    const ins = db.prepare(`INSERT INTO custom_requests (access_token, user_id, name, email, phone, city, product_type, base_color, motifs, text_to_write, details, qty, budget, deadline, sketch_file, reference_file)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      randomBytes(18).toString("base64url"), req.user?.id ?? null, name, email, phone, clean(c.city, 80), type, clean(b.baseColor, 40),
+      JSON.stringify(motifs), text, details, qty, clean(b.budget, 40), clean(b.deadline, 20), sketch, reference);
+    const id = Number(ins.lastInsertRowid);
+    db.prepare("UPDATE custom_requests SET number = ? WHERE id = ?").run(`SM-${1000 + id}`, id);
+    return db.prepare("SELECT * FROM custom_requests WHERE id = ?").get(id);
+  });
+  res.status(201).json({ request: customJSON(r, true) });
+});
+
+api.get("/custom-requests/:number", (req, res) => {
+  const r = findCustomFor(req);
+  if (!r) return bad(res, "Demande introuvable.", 404);
+  res.json({ request: customJSON(r) });
+});
+
+api.get("/custom-requests/:number/:kind", (req, res) => {
+  if (!["sketch", "reference"].includes(req.params.kind)) return res.status(404).end();
+  const r = findCustomFor(req);
+  const file = r && (req.params.kind === "sketch" ? r.sketch_file : r.reference_file);
+  if (!file || !/^[a-f0-9]{32}\.(png|jpg)$/.test(file) || !existsSync(resolve(UPLOADS, file))) return res.status(404).end();
+  res.set("Cache-Control", "private, max-age=3600");
+  res.sendFile(resolve(UPLOADS, file));
+});
+
+api.get("/me/custom-requests", requireUser, (req, res) => {
+  const rows = db.prepare("SELECT * FROM custom_requests WHERE user_id = ? ORDER BY id DESC LIMIT 100").all(req.user.id);
+  res.json({ requests: rows.map((r) => customJSON(r)) });
+});
+
+api.get("/admin/custom-requests", requireAdmin, (req, res) => {
+  const st = clean(req.query.status, 20);
+  const rows = st
+    ? db.prepare("SELECT * FROM custom_requests WHERE status = ? ORDER BY id DESC LIMIT 300").all(st)
+    : db.prepare("SELECT * FROM custom_requests ORDER BY id DESC LIMIT 300").all();
+  res.json({ requests: rows.map((r) => customJSON(r)) });
+});
+
+api.patch("/admin/custom-requests/:number", requireAdmin, (req, res) => {
+  const r = db.prepare("SELECT * FROM custom_requests WHERE number = ?").get(clean(req.params.number, 40));
+  if (!r) return bad(res, "Demande introuvable.", 404);
+  const { status } = req.body;
+  if (status && !CUSTOM_STATUS.includes(status)) return bad(res, "Statut invalide.");
+  let quote = r.quote;
+  if ("quote" in req.body) {
+    const q = req.body.quote;
+    if (q === null || q === "") quote = null;
+    else if (Number.isFinite(Number(q)) && Number(q) >= 0 && Number(q) < 100000) quote = toMillimes(q);
+    else return bad(res, "Devis invalide.");
+  }
+  const note = "adminNote" in req.body ? clean(req.body.adminNote, 1000) : r.admin_note;
+  db.prepare("UPDATE custom_requests SET status = COALESCE(?, status), quote = ?, admin_note = ?, updated_at = datetime('now') WHERE id = ?")
+    .run(status || null, quote, note, r.id);
+  res.json({ request: customJSON(db.prepare("SELECT * FROM custom_requests WHERE id = ?").get(r.id)) });
+});
+
+api.use((_req, res) => bad(res, "Introuvable.", 404));
+api.use((err, _req, res, _next) => {
+  if (err.type === "entity.parse.failed") return bad(res, "Requête invalide.");
+  if (err.type === "entity.too.large") return bad(res, "Fichier trop lourd.", 413);
+  console.error(err);
+  bad(res, "Erreur serveur. Réessayez plus tard.", 500);
+});
+
+app.get("/{*page}", (req, res, next) => {
+  if (/^\/(css|js|images|api)\//.test(req.path) || /\.[a-z0-9]+$/i.test(req.path)) return next();
+  res.sendFile(resolve(root, "index.html"));
+});
+
+app.listen(PORT, () => {
+  console.log(`Bidi Studio → ${BASE_URL}  (paiement en ligne : ${paymentMode()})`);
+  if (!process.env.ADMIN_EMAILS) console.log("Astuce : ajoutez ADMIN_EMAILS dans .env pour accéder à la page /admin");
+});

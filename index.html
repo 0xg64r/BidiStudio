@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <base href="/">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bidi Studio — Déco & accessoires en argile faits main | Tunis</title>
+  <meta name="description" content="Déco et accessoires en argile faits main à Ariana, Tunis : miroirs, vide-poches, bougeoirs, bijoux. Commande facile via WhatsApp, livraison en Tunisie.">
+  <meta name="theme-color" content="#fbf5ee">
+  <meta name="color-scheme" content="light only">
+  <meta name="supported-color-schemes" content="light">
+  <link rel="icon" href="images/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="images/apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Bidi Studio — Déco & accessoires en argile faits main">
+  <meta property="og:description" content="Des petites choses avec beaucoup de personnalité. Fait main à Tunis.">
+  <meta property="og:image" content="images/logo.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,400;0,9..144,500;1,9..144,300;1,9..144,400&family=Inter:wght@400;500;600&family=Caveat:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css?v=3">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Store",
+    "name": "Bidi Studio",
+    "logo": "images/logo.png",
+    "description": "Déco et accessoires en argile faits main à Tunis.",
+    "telephone": "+216 27 522 296",
+    "address": { "@type": "PostalAddress", "addressLocality": "Ariana", "addressRegion": "Tunis", "addressCountry": "TN" },
+    "sameAs": [
+      "https://www.instagram.com/bidi.studio.tn/",
+      "https://www.tiktok.com/@bidi.studio",
+      "https://www.facebook.com/profile.php?id=61591025608882"
+    ]
+  }
+  </script>
+</head>
+<body>
+
+  <div class="announce" aria-live="polite"><div class="announce-msg" id="announce"></div></div>
+
+  <header class="header" id="header">
+    <div class="container header-main">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="Menu" aria-expanded="false" data-icon="menu"></button>
+      <a href="/" class="logo" aria-label="Bidi Studio — accueil"><img src="images/logo.webp" alt="Bidi Studio" width="328" height="211"></a>
+
+      <button class="search-trigger" id="searchTrigger" type="button">
+        <span data-icon="search"></span>
+        <span>Rechercher un produit…</span>
+      </button>
+
+      <div class="header-icons">
+        <button class="icon-btn search-mobile" data-open-search aria-label="Rechercher" data-icon="search"></button>
+        <a href="/connexion" class="icon-btn" id="accountBtn" aria-label="Mon compte"><span data-icon="user"></span></a>
+        <a href="/favoris" class="icon-btn icon-count wish-link" aria-label="Mes favoris">
+          <span data-icon="heart"></span><span class="count" id="wishCount">0</span>
+        </a>
+        <button class="icon-btn icon-count" id="cartBtn" aria-label="Mon panier">
+          <span data-icon="bag"></span><span class="count" id="cartCount">0</span>
+        </button>
+      </div>
+    </div>
+
+    <nav class="mainnav" id="mainnav" aria-label="Navigation principale">
+      <div class="container mainnav-inner">
+        <a href="/nouveautes" data-nav="nouveautes">Nouveautés</a>
+        <div class="has-mega">
+          <a href="/boutique" data-nav="boutique">Boutique <span data-icon="chevDown"></span></a>
+          <div class="mega" id="mega"></div>
+        </div>
+        <span id="navCats"></span>
+        <a href="/sur-mesure" data-nav="sur-mesure" class="nav-custom">Sur mesure <span aria-hidden="true">✦</span></a>
+        <a href="/promotions" data-nav="promotions" class="nav-promo" id="navPromo">Promotions</a>
+        <a href="/a-propos" data-nav="a-propos">Notre histoire</a>
+        <a href="/faq" data-nav="faq">Aide & FAQ</a>
+      </div>
+    </nav>
+  </header>
+
+  <aside class="mnav" id="mnav" aria-hidden="true">
+    <div class="mnav-backdrop" data-close-mnav></div>
+    <div class="mnav-panel">
+      <div class="mnav-head">
+        <a href="/" class="logo"><img src="images/logo.webp" alt="Bidi Studio" width="328" height="211"></a>
+        <button class="icon-btn" data-close-mnav aria-label="Fermer" data-icon="close"></button>
+      </div>
+      <div class="mnav-links" id="mnavLinks"></div>
+      <div class="mnav-foot">
+        <a href="/connexion" id="mnavAccount" class="mnav-account"><span class="mnav-acc"><span data-icon="user"></span> Mon compte</span></a>
+        <a href="https://wa.me/21627522296" target="_blank" rel="noopener"><span data-icon="whatsapp"></span> +216 27 522 296</a>
+      </div>
+    </div>
+  </aside>
+
+  <div class="search" id="search" hidden>
+    <div class="search-backdrop" data-close-search></div>
+    <div class="search-panel" role="dialog" aria-label="Recherche">
+      <div class="container">
+        <form class="search-form" id="searchForm" role="search">
+          <span data-icon="search"></span>
+          <input id="searchInput" type="search" placeholder="Rechercher : miroir, boucles, vide-poche…" autocomplete="off" aria-label="Rechercher">
+          <button type="button" class="icon-btn" data-close-search aria-label="Fermer" data-icon="close"></button>
+        </form>
+        <div class="search-results" id="searchResults"></div>
+      </div>
+    </div>
+  </div>
+
+  <main id="app" tabindex="-1"></main>
+
+  <footer class="footer">
+    <div class="container trust">
+      <div><span data-icon="hand"></span><strong>100% fait main</strong><small>Façonné et peint à la main</small></div>
+      <div><span data-icon="truck"></span><strong>Livraison en Tunisie</strong><small>Frais confirmés avec la commande</small></div>
+      <div><span data-icon="card"></span><strong>Paiement au choix</strong><small>À la livraison ou en ligne</small></div>
+      <div><span data-icon="star"></span><strong>Pièces uniques</strong><small>Aucune pièce n'est identique</small></div>
+    </div>
+    <div class="footer-dark">
+      <div class="container footer-grid">
+        <div class="footer-brand">
+          <a href="/" class="logo"><img src="images/logo-white.png" alt="Bidi Studio" width="328" height="211"></a>
+          <p>Déco & accessoires en argile faits main.<br>Ariana, Tunis.</p>
+          <p class="hand footer-note">merci de soutenir le fait main ♡</p>
+          <div class="socials">
+            <a href="https://www.instagram.com/bidi.studio.tn/" target="_blank" rel="noopener" aria-label="Instagram" data-icon="instagram"></a>
+            <a href="https://www.tiktok.com/@bidi.studio" target="_blank" rel="noopener" aria-label="TikTok" data-icon="tiktok"></a>
+            <a href="https://www.facebook.com/profile.php?id=61591025608882" target="_blank" rel="noopener" aria-label="Facebook" data-icon="facebook"></a>
+            <a href="https://wa.me/21627522296" target="_blank" rel="noopener" aria-label="WhatsApp" data-icon="whatsapp"></a>
+          </div>
+        </div>
+        <div>
+          <h4>Boutique</h4>
+          <ul id="footerCats"></ul>
+        </div>
+        <div>
+          <h4>Commandes</h4>
+          <ul>
+            <li><a href="/faq">Comment commander</a></li>
+            <li><a href="/faq">Livraisons</a></li>
+            <li><a href="/faq">Paiement</a></li>
+            <li><a href="/compte">Suivre ma commande</a></li>
+            <li><a href="/favoris">Mes favoris</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Bidi Studio</h4>
+          <ul>
+            <li><a href="/sur-mesure">Créer sur mesure</a></li>
+            <li><a href="/a-propos">Notre histoire</a></li>
+            <li><a href="/faq">Aide & FAQ</a></li>
+            <li><a href="https://wa.me/21627522296" target="_blank" rel="noopener">Nous contacter</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Contact</h4>
+          <ul>
+            <li>Ariana, Tunis</li>
+            <li><a href="https://wa.me/21627522296" target="_blank" rel="noopener">+216 27 522 296</a></li>
+            <li><a href="https://www.instagram.com/bidi.studio.tn/" target="_blank" rel="noopener">@bidi.studio.tn</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="container footer-bottom">
+        <span>© <span id="year"></span> Bidi Studio. Tous droits réservés.</span>
+      </div>
+    </div>
+  </footer>
+
+  <div class="modal" id="modal" hidden>
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="Aperçu rapide">
+      <button class="icon-btn modal-close" data-close-modal aria-label="Fermer" data-icon="close"></button>
+      <div id="modalContent"></div>
+    </div>
+  </div>
+
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="drawer-backdrop" data-close-drawer></div>
+    <div class="drawer-panel" role="dialog" aria-label="Mon panier">
+      <div class="drawer-head">
+        <h3>Mon panier <span id="drawerCount"></span></h3>
+        <button class="icon-btn" data-close-drawer aria-label="Fermer" data-icon="close"></button>
+      </div>
+      <div class="ship-bar" id="shipBar" hidden></div>
+      <div class="drawer-items" id="cartItems"></div>
+      <div class="drawer-foot" id="cartFoot">
+        <div class="total-row"><span>Sous-total</span><strong id="cartTotal">0,00 TND</strong></div>
+        <p class="small" id="cartHint">Les frais de livraison sont confirmés avec vous sur WhatsApp.</p>
+        <a href="/checkout" class="btn btn-primary btn-block btn-lg" id="checkoutBtn" hidden>Passer la commande</a>
+        <details class="wa-order" id="waOrder">
+          <summary>Ou commander via WhatsApp</summary>
+        <form id="checkoutForm" class="checkout">
+          <input class="input" name="name" required autocomplete="name" placeholder="Nom et prénom">
+          <input class="input" name="phone" required autocomplete="tel" inputmode="tel" placeholder="Téléphone">
+          <input class="input" name="city" required autocomplete="address-level2" placeholder="Ville / délégation">
+          <input class="input" name="address" autocomplete="street-address" placeholder="Adresse (facultatif)">
+          <button class="btn btn-primary btn-block" type="submit"><span data-icon="whatsapp"></span> Commander sur WhatsApp</button>
+        </form>
+        </details>
+      </div>
+    </div>
+  </aside>
+
+  <button class="to-top" id="toTop" aria-label="Retour en haut" data-icon="chevUp"></button>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/products.js?v=3"></script>
+  <script src="js/app.js?v=3"></script>
+</body>
+</html>

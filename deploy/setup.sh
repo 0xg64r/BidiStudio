@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SITE=${1:?"Usage : setup.sh votre-domaine.tn  (ou l'adresse IP)"}
+cd /opt/bidi
+
+echo "→ Installation de Node.js 22, Caddy (HTTPS) et SQLite…"
+sudo apt-get update -y
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt-get install -y nodejs caddy sqlite3
+
+echo "→ Mémoire d'échange (utile sur les petits serveurs)…"
+if ! swapon --show | grep -q /swapfile; then
+  sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+  echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+fi
+
+echo "→ Dépendances…"
+npm ci --omit=dev --no-audit --no-fund
+mkdir -p data/backups
+
+if [[ $SITE =~ ^[0-9.]+$ ]]; then BASE="http://$SITE"; CADDY_SITE=":80"; else BASE="https://$SITE"; CADDY_SITE="$SITE"; fi
+if [ ! -f .env ]; then
+  cp .env.example .env
+  sed -i "s|^BASE_URL=.*|BASE_URL=$BASE|" .env
+  echo "NODE_ENV=production" >> .env
+  echo "→ Fichier .env créé. Complétez ADMIN_EMAILS (et Konnect plus tard) : nano /opt/bidi/.env"
+fi
+
+echo "→ Service de la boutique…"
+sed "s|__USER__|$USER|" deploy/bidi.service | sudo tee /etc/systemd/system/bidi.service >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl enable --now bidi
+
+echo "→ HTTPS (Caddy)…"
+sed "s|__SITE__|$CADDY_SITE|" deploy/Caddyfile | sudo tee /etc/caddy/Caddyfile >/dev/null
+sudo systemctl reload caddy
+
+echo "→ Sauvegarde automatique chaque nuit (14 jours gardés)…"
+CRON="15 3 * * * cd /opt/bidi && sqlite3 data/shop.db \".backup data/backups/shop-\$(date +\\%F).db\" && tar -czf data/backups/uploads-\$(date +\\%F).tgz -C data uploads 2>/dev/null; find data/backups -mtime +14 -delete"
+{ crontab -l 2>/dev/null | grep -v 'data/backups' || true; echo "$CRON"; } | crontab -
+
+echo "✓ Terminé : $BASE"

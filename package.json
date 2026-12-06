@@ -1,0 +1,17 @@
+{
+  "name": "bidi-studio-shop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Boutique Bidi Studio : site + API (comptes, commandes, paiement Konnect / à la livraison)",
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/server.js",
+    "dev": "node --watch --env-file-if-exists=.env server/server.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "express": "^5.3.0"
+  }
+}
