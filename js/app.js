@@ -614,7 +614,7 @@
     });
     let data = {};
     try { data = await res.json(); } catch {}
-    if (!res.ok) throw Object.assign(new Error(data.error || "Une erreur est survenue. Réessayez."), { status: res.status });
+    if (!res.ok) throw Object.assign(new Error(data.error || "Une erreur est survenue. Réessayez."), { status: res.status, data });
     return data;
   }
 
@@ -672,6 +672,7 @@
           <form class="form" id="loginForm" ${reg ? "hidden" : ""} novalidate>
             <label class="field"><span>Email</span><input class="input" type="email" name="email" autocomplete="email" required></label>
             <label class="field"><span>Mot de passe</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
+            <label class="field" id="codeField" hidden><span>Code de vérification <small>(application d'authentification)</small></span><input class="input code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
             <p class="form-error" role="alert" hidden></p>
             <button class="btn btn-primary btn-block" type="submit">Se connecter</button>
             <p class="small center">Mot de passe oublié ? <a href="${wa("Bonjour, j'ai oublié le mot de passe de mon compte Bidi Studio.")}" target="_blank" rel="noopener">Écrivez-nous sur WhatsApp</a></p>
@@ -680,7 +681,7 @@
             <label class="field"><span>Nom et prénom</span><input class="input" name="name" autocomplete="name" required maxlength="80"></label>
             <label class="field"><span>Email</span><input class="input" type="email" name="email" autocomplete="email" required></label>
             <label class="field"><span>Téléphone <small>(facultatif)</small></span><input class="input" name="phone" autocomplete="tel" inputmode="tel"></label>
-            <label class="field"><span>Mot de passe <small>(8 caractères minimum)</small></span><input class="input" type="password" name="password" autocomplete="new-password" required minlength="8"></label>
+            <label class="field"><span>Mot de passe <small>(8 caractères minimum, évitez les mots de passe courants)</small></span><input class="input" type="password" name="password" autocomplete="new-password" required minlength="8"></label>
             <p class="form-error" role="alert" hidden></p>
             <button class="btn btn-primary btn-block" type="submit">Créer mon compte</button>
           </form>
@@ -688,7 +689,7 @@
         <ul class="auth-perks">
           <li>${icon("bag")}<div><strong>Suivi de vos commandes</strong><span>Statut, paiement et livraison en un coup d'œil.</span></div></li>
           <li>${icon("truck")}<div><strong>Adresse enregistrée</strong><span>Plus besoin de la saisir à chaque commande.</span></div></li>
-          <li>${icon("heart")}<div><strong>Commandes retrouvées</strong><span>Vos commandes passées avec le même email sont ajoutées automatiquement.</span></div></li>
+          <li>${icon("heart")}<div><strong>Commandes retrouvées</strong><span>Les commandes passées depuis ce navigateur sont ajoutées à votre compte.</span></div></li>
         </ul>
       </div>`;
   }
@@ -698,7 +699,7 @@
     if (!me) return go("/connexion?next=compte", true);
     const seq = routeSeq;
     document.title = "Mon compte — Bidi Studio";
-    const tabs = [["", "Mes commandes", "bag"], ["profil", "Mes informations", "user"], ["securite", "Mot de passe", "lock"]];
+    const tabs = [["", "Mes commandes", "bag"], ["profil", "Mes informations", "user"], ["securite", "Sécurité", "lock"]];
     app.innerHTML = `
       <div class="page-head"><div class="container">${crumbs([["Mon compte"]])}<h1>Bonjour, ${esc(me.name.split(" ")[0])}</h1><p class="muted">${esc(me.email)}</p></div></div>
       <div class="container account">
@@ -729,7 +730,9 @@
           <label class="field"><span>Nouveau mot de passe <small>(8 caractères minimum)</small></span><input class="input" type="password" name="next" autocomplete="new-password" required minlength="8"></label>
           <p class="form-error" role="alert" hidden></p>
           <div><button class="btn btn-primary" type="submit">Modifier le mot de passe</button></div>
-        </form>`;
+        </form>
+        <p class="small muted">Changer le mot de passe déconnecte vos autres appareils.</p>
+        ${me.isAdmin ? `<div id="tfaBox" class="tfa-box">${tfaHTML()}</div>` : ""}`;
     } else {
       body.innerHTML = `<h2>Mes commandes</h2><div class="loader"></div>`;
       try {
@@ -918,6 +921,7 @@
     loading();
     if (query.get("vue") === "sur-mesure") return adminCustom(seq);
     if (query.get("vue") === "produits") return adminProducts(seq);
+    if (query.get("vue") === "securite") return adminSecurity(seq);
     let data;
     try { data = await apiFetch(`/admin/orders${st ? `?status=${encodeURIComponent(st)}` : ""}`); }
     catch (e) { if (seq === routeSeq) app.innerHTML = `<div class="container section"><p class="notice notice-error">${esc(e.message)}</p></div>`; return; }
@@ -961,6 +965,54 @@
       </div>`;
   }
 
+  function tfaHTML(setup) {
+    if (me.twoFactor) return `
+      <h2>Double authentification <span class="pill pill-ok">Active</span></h2>
+      <p class="muted">À chaque connexion, un code de votre application d'authentification est demandé en plus du mot de passe.</p>
+      <details class="tfa-off"><summary>Désactiver la double authentification</summary>
+        <form class="form narrow" id="tfaDisableForm" novalidate>
+          <label class="field"><span>Mot de passe</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
+          <label class="field"><span>Code actuel</span><input class="input code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+          <p class="form-error" role="alert" hidden></p>
+          <div><button class="btn btn-outline" type="submit">Désactiver</button></div>
+        </form>
+      </details>`;
+    if (setup) return `
+      <h2>Double authentification</h2>
+      <ol class="tfa-steps">
+        <li>Installez <strong>Google Authenticator</strong>, <strong>Microsoft Authenticator</strong> ou <strong>2FAS</strong> sur votre téléphone.</li>
+        <li>Sur ce téléphone : <a class="btn btn-outline btn-sm" href="${esc(setup.url)}">Ajouter à l'application</a><br>
+          ou ajoutez un compte manuellement avec cette clé :<code class="tfa-key">${esc(setup.secret.match(/.{1,4}/g).join(" "))}</code></li>
+        <li>Entrez le code à 6 chiffres affiché par l'application :</li>
+      </ol>
+      <form class="form narrow" id="tfaEnableForm" novalidate>
+        <label class="field"><span>Code</span><input class="input code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+        <p class="form-error" role="alert" hidden></p>
+        <div><button class="btn btn-primary" type="submit">Activer</button></div>
+      </form>`;
+    return `
+      <h2>Double authentification <span class="pill pill-warn">Désactivée</span></h2>
+      <p class="muted">Recommandé pour les administrateurs : même si quelqu'un trouve votre mot de passe, il ne pourra pas se connecter sans votre téléphone.</p>
+      <button class="btn btn-primary" type="button" data-tfa-setup>${icon("lock")} Activer la double authentification</button>`;
+  }
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-tfa-setup]"); if (!b) return;
+    b.disabled = true;
+    try { const r = await apiFetch("/me/2fa/setup", { method: "POST", body: {} }); $("#tfaBox").innerHTML = tfaHTML(r); $("#tfaEnableForm input").focus(); }
+    catch (err) { toast(err.message); b.disabled = false; }
+  });
+  document.addEventListener("submit", async (e) => {
+    const f = e.target;
+    if (f.id !== "tfaEnableForm" && f.id !== "tfaDisableForm") return;
+    e.preventDefault(); formError(f, ""); setBusy(f, true);
+    try {
+      const r = await apiFetch(f.id === "tfaEnableForm" ? "/me/2fa/enable" : "/me/2fa/disable", { method: "POST", body: Object.fromEntries(new FormData(f)) });
+      me = r.user; updateAccountUI();
+      $("#tfaBox").innerHTML = tfaHTML();
+      toast(`${icon("check")} ${me.twoFactor ? "Double authentification activée" : "Double authentification désactivée"}`, true);
+    } catch (err) { formError(f, err.message); setBusy(f, false); }
+  });
+
   document.addEventListener("submit", async (e) => {
     const f = e.target;
     const ids = ["loginForm", "registerForm", "profileForm", "passwordForm", "checkoutPage"];
@@ -1000,6 +1052,10 @@
       }
     } catch (err) {
       formError(f, err.message);
+      if (f.id === "loginForm" && err.data?.need2fa) {
+        const cf = $("#codeField", f); cf.hidden = false;
+        const ci = $("input", cf); ci.value = ""; ci.focus();
+      }
     }
     setBusy(f, false);
   });
@@ -1669,7 +1725,49 @@
         : `<div class="empty-state"><p>Aucune demande sur mesure${st ? " avec ce statut" : ""} pour le moment.</p></div>`}
       </div>`;
   }
-  const adminSwitch = (cur) => `<div class="seg admin-seg"><a href="/admin" class="${cur === "orders" ? "active" : ""}">Commandes</a><a href="/admin?vue=sur-mesure" class="${cur === "sur-mesure" ? "active" : ""}">Sur mesure</a><a href="/admin?vue=produits" class="${cur === "produits" ? "active" : ""}">Produits</a></div>`;
+  const adminSwitch = (cur) => `<div class="seg admin-seg"><a href="/admin" class="${cur === "orders" ? "active" : ""}">Commandes</a><a href="/admin?vue=sur-mesure" class="${cur === "sur-mesure" ? "active" : ""}">Sur mesure</a><a href="/admin?vue=produits" class="${cur === "produits" ? "active" : ""}">Produits</a><a href="/admin?vue=securite" class="${cur === "securite" ? "active" : ""}">Sécurité</a></div>
+    ${me?.twoFactor ? "" : `<p class="notice notice-warn">${icon("lock")} <span>Votre compte administrateur n'a pas la double authentification. <a href="/compte/securite">L'activer maintenant</a></span></p>`}`;
+
+  const EVENT_LABEL = {
+    login: "Connexion", login_failed: "Échec de connexion", login_2fa_failed: "Code 2FA refusé", register: "Nouveau compte",
+    password_changed: "Mot de passe modifié", password_change_failed: "Échec changement de mot de passe",
+    "2fa_enabled": "2FA activée", "2fa_disabled": "2FA désactivée",
+    admin_product: "Produit modifié", admin_order: "Commande modifiée", admin_custom: "Demande sur mesure modifiée",
+  };
+  const EVENT_BAD = new Set(["login_failed", "login_2fa_failed", "password_change_failed", "2fa_disabled"]);
+  async function adminSecurity(seq) {
+    const type = query.get("type") || "";
+    let data;
+    try { data = await apiFetch(`/admin/security-events${type ? `?type=${encodeURIComponent(type)}` : ""}`); }
+    catch (e) { if (seq === routeSeq) app.innerHTML = `<div class="container section"><p class="notice notice-error">${esc(e.message)}</p></div>`; return; }
+    if (seq !== routeSeq) return;
+    const { events, last24h, admins } = data;
+    app.innerHTML = `
+      <div class="page-head"><div class="container">${crumbs([["Administration"]])}<h1>Sécurité</h1></div></div>
+      <div class="container section-sm">
+        ${adminSwitch("securite")}
+        <div class="stats-row">
+          <div class="stat"><span>Connexions (24 h)</span><strong>${last24h.logins}</strong></div>
+          <div class="stat${last24h.failed > 10 ? " stat-alert" : ""}"><span>Échecs de connexion (24 h)</span><strong>${last24h.failed}</strong></div>
+          <div class="stat${last24h.failed2fa ? " stat-alert" : ""}"><span>Codes 2FA refusés (24 h)</span><strong>${last24h.failed2fa}</strong></div>
+        </div>
+        <h2 class="h-sm">Administrateurs</h2>
+        <ul class="sec-admins">${admins.map((a) => `<li>${esc(a.email)} ${a.twoFactor ? `<span class="pill pill-ok">2FA active</span>` : `<span class="pill pill-warn">sans 2FA</span>`}</li>`).join("")}</ul>
+        <div class="sec-head">
+          <h2 class="h-sm">Journal <small class="muted">(300 derniers évènements, conservés 6 mois)</small></h2>
+          <select class="input input-sm" id="secType"><option value="">Tous les évènements</option>${Object.entries(EVENT_LABEL).map(([k, l]) => `<option value="${k}" ${k === type ? "selected" : ""}>${l}</option>`).join("")}</select>
+        </div>
+        ${events.length ? `<div class="sec-table" role="table">
+          <div class="sec-row sec-th" role="row"><span>Date</span><span>Évènement</span><span>Compte</span><span>Adresse IP</span><span>Détail</span></div>
+          ${events.map((ev) => `<div class="sec-row${EVENT_BAD.has(ev.type) ? " bad" : ""}" role="row">
+            <span>${fmtDateTime(ev.at)}</span><span><b>${esc(EVENT_LABEL[ev.type] || ev.type)}</b></span><span>${esc(ev.email || "—")}</span><span class="mono">${esc(ev.ip || "—")}</span><span>${esc(ev.detail || "")}</span>
+          </div>`).join("")}</div>`
+        : `<div class="empty-state"><p>Aucun évènement pour le moment.</p></div>`}
+      </div>`;
+  }
+  document.addEventListener("change", (e) => {
+    if (e.target.id === "secType") go(`/admin?vue=securite${e.target.value ? `&type=${encodeURIComponent(e.target.value)}` : ""}`);
+  });
 
   let adminProductList = [];
   const priceInput = (v) => (v === null || v === undefined ? "" : String(v));

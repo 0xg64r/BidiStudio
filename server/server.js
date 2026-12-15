@@ -7,8 +7,10 @@ import { db, tx } from "./db.js";
 import { catalog, overrides, baseProducts, toMillimes, hasPrice } from "./catalog.js";
 import {
   hashPassword, checkLogin, createSession, destroySession, loadUser, revokeOtherSessions,
-  requireUser, requireAdmin, publicUser, isAdmin, verifyPassword, safeEqual, MAX_PASSWORD,
+  requireUser, requireAdmin, publicUser, isAdmin, verifyPassword, safeEqual, MAX_PASSWORD, passwordProblem,
 } from "./auth.js";
+import { newSecret, verify as verifyTotp, otpauthUrl } from "./totp.js";
+import { logEvent } from "./security.js";
 import { paymentMode, initPayment, getPayment } from "./konnect.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -107,12 +109,13 @@ api.post("/auth/register", (req, res) => {
   const phone = clean(req.body.phone, 30);
   if (!name) return bad(res, "Indiquez votre nom.");
   if (!isEmail(email)) return bad(res, "Adresse email invalide.");
-  if (password.length < 8) return bad(res, "Le mot de passe doit contenir au moins 8 caractères.");
-  if (password.length > MAX_PASSWORD) return bad(res, "Mot de passe trop long.");
+  const weak = passwordProblem(password, email);
+  if (weak) return bad(res, weak);
   if (db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) return bad(res, "Un compte existe déjà avec cet email.", 409);
   const { lastInsertRowid } = db.prepare("INSERT INTO users (email, password_hash, name, phone) VALUES (?, ?, ?, ?)")
     .run(email, hashPassword(password), name, phone);
   const id = Number(lastInsertRowid);
+  logEvent(req, "register", { user: { id, email } });
   createSession(res, id);
   res.status(201).json({ user: publicUser(db.prepare("SELECT * FROM users WHERE id = ?").get(id)) });
 });
@@ -122,12 +125,73 @@ api.post("/auth/login", (req, res) => {
   const email = clean(req.body.email, 120).toLowerCase();
   if (limit(`login-acct:${email}`, 10, 15 * 60e3)) return bad(res, "Trop de tentatives sur ce compte, réessayez dans quelques minutes.", 429);
   const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
-  if (!checkLogin(user, String(req.body.password || ""))) return bad(res, "Email ou mot de passe incorrect.", 401);
+  if (!checkLogin(user, String(req.body.password || ""))) {
+    logEvent(req, "login_failed", { user: null, email, detail: user ? "mot de passe incorrect" : "compte inconnu" });
+    return bad(res, "Email ou mot de passe incorrect.", 401);
+  }
+  if (user.totp_secret) {
+    if (!req.body.code) return res.status(401).json({ error: "Entrez le code à 6 chiffres de votre application d'authentification.", need2fa: true });
+    const step = verifyTotp(user.totp_secret, req.body.code, user.totp_last);
+    if (step < 0) {
+      logEvent(req, "login_2fa_failed", { user });
+      return res.status(401).json({ error: "Code incorrect ou expiré.", need2fa: true });
+    }
+    db.prepare("UPDATE users SET totp_last = ? WHERE id = ?").run(step, user.id);
+  }
+  logEvent(req, "login", { user, detail: user.totp_secret ? "avec 2FA" : "" });
   createSession(res, user.id);
   res.json({ user: publicUser(user) });
 });
 
 api.post("/auth/logout", (req, res) => { destroySession(req, res); res.json({ ok: true }); });
+
+api.post("/me/2fa/setup", requireUser, (req, res) => {
+  if (!isAdmin(req.user)) return bad(res, "Réservé aux administrateurs.", 403);
+  if (req.user.totp_secret) return bad(res, "La double authentification est déjà active.");
+  const secret = newSecret();
+  db.prepare("UPDATE users SET totp_pending = ? WHERE id = ?").run(secret, req.user.id);
+  res.json({ secret, url: otpauthUrl(secret, req.user.email) });
+});
+
+api.post("/me/2fa/enable", requireUser, (req, res) => {
+  if (limit(`2fa:${req.user.id}`, 10, 15 * 60e3)) return bad(res, "Trop de tentatives, réessayez dans quelques minutes.", 429);
+  const pending = req.user.totp_pending;
+  if (!pending) return bad(res, "Recommencez la configuration.");
+  const step = verifyTotp(pending, req.body.code, 0);
+  if (step < 0) return bad(res, "Code incorrect. Vérifiez l'heure de votre téléphone et réessayez.");
+  db.prepare("UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last = ? WHERE id = ?").run(step, req.user.id);
+  revokeOtherSessions(req, req.user.id);
+  logEvent(req, "2fa_enabled");
+  res.json({ user: publicUser(db.prepare("SELECT * FROM users WHERE id = ?").get(req.user.id)) });
+});
+
+api.post("/me/2fa/disable", requireUser, (req, res) => {
+  if (limit(`2fa:${req.user.id}`, 10, 15 * 60e3)) return bad(res, "Trop de tentatives, réessayez dans quelques minutes.", 429);
+  const u = req.user;
+  if (!u.totp_secret) return bad(res, "La double authentification n'est pas active.");
+  if (!verifyPassword(String(req.body.password || ""), u.password_hash)) return bad(res, "Mot de passe incorrect.", 401);
+  const step = verifyTotp(u.totp_secret, req.body.code, u.totp_last);
+  if (step < 0) return bad(res, "Code incorrect ou expiré.", 401);
+  db.prepare("UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last = 0 WHERE id = ?").run(u.id);
+  logEvent(req, "2fa_disabled");
+  res.json({ user: publicUser(db.prepare("SELECT * FROM users WHERE id = ?").get(u.id)) });
+});
+
+api.get("/admin/security-events", requireAdmin, (req, res) => {
+  const type = clean(req.query.type, 40);
+  const rows = type
+    ? db.prepare("SELECT * FROM security_events WHERE type = ? ORDER BY id DESC LIMIT 300").all(type)
+    : db.prepare("SELECT * FROM security_events ORDER BY id DESC LIMIT 300").all();
+  const since = db.prepare(`SELECT
+      SUM(type = 'login_failed') AS failed, SUM(type = 'login_2fa_failed') AS failed2fa, SUM(type = 'login') AS logins
+    FROM security_events WHERE at > datetime('now', '-1 day')`).get();
+  const admins = db.prepare("SELECT email, totp_secret IS NOT NULL AS twoFactor FROM users WHERE is_admin = 1").all();
+  res.json({
+    events: rows.map((r) => ({ at: r.at, type: r.type, email: r.email, ip: r.ip, detail: r.detail })),
+    last24h: { failed: since.failed || 0, failed2fa: since.failed2fa || 0, logins: since.logins || 0 },
+    admins: admins.map((a) => ({ email: a.email, twoFactor: !!a.twoFactor })),
+  });
+});
 
 api.get("/me", (req, res) => res.json({ user: publicUser(req.user) }));
 
@@ -142,11 +206,15 @@ api.put("/me", requireUser, (req, res) => {
 api.put("/me/password", requireUser, (req, res) => {
   if (limit(`pw:${req.user.id}`, 10, 15 * 60e3)) return bad(res, "Trop de tentatives, réessayez dans quelques minutes.", 429);
   const next = String(req.body.next || "");
-  if (!verifyPassword(String(req.body.current || ""), req.user.password_hash)) return bad(res, "Mot de passe actuel incorrect.", 401);
-  if (next.length < 8) return bad(res, "Le nouveau mot de passe doit contenir au moins 8 caractères.");
-  if (next.length > MAX_PASSWORD) return bad(res, "Mot de passe trop long.");
+  if (!verifyPassword(String(req.body.current || ""), req.user.password_hash)) {
+    logEvent(req, "password_change_failed");
+    return bad(res, "Mot de passe actuel incorrect.", 401);
+  }
+  const weak = passwordProblem(next, req.user.email);
+  if (weak) return bad(res, weak);
   db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(next), req.user.id);
   revokeOtherSessions(req, req.user.id);
+  logEvent(req, "password_changed");
   res.json({ ok: true });
 });
 
@@ -333,6 +401,7 @@ api.patch("/admin/orders/:number", requireAdmin, (req, res) => {
   db.prepare(`UPDATE orders SET status = COALESCE(?, status), payment_status = COALESCE(?, payment_status),
     paid_at = CASE WHEN ? = 'paid' THEN COALESCE(paid_at, datetime('now')) ELSE paid_at END, updated_at = datetime('now') WHERE id = ?`)
     .run(status || null, pay || null, pay || null, o.id);
+  logEvent(req, "admin_order", { detail: `${o.number} : ${[status && `statut → ${status}`, pay && `paiement → ${pay}`].filter(Boolean).join(", ")}` });
   res.json({ order: orderJSON(db.prepare("SELECT * FROM orders WHERE id = ?").get(o.id)) });
 });
 
@@ -371,11 +440,15 @@ api.put("/admin/products/:id", requireAdmin, (req, res) => {
   db.prepare(`INSERT INTO product_overrides (product_id, price, old_price, sold_out, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
     ON CONFLICT(product_id) DO UPDATE SET price = excluded.price, old_price = excluded.old_price, sold_out = excluded.sold_out, updated_at = excluded.updated_at`)
     .run(p.id, price.value, old.value, req.body.soldOut ? 1 : 0);
+  const tnd = (m) => (m === null ? "sur demande" : `${m / 1000} TND`);
+  logEvent(req, "admin_product", { detail: `${p.ref || p.id} ${p.name} : prix ${tnd(price.value)}${old.value !== null ? `, ancien ${tnd(old.value)}` : ""}, ${req.body.soldOut ? "épuisé" : "en stock"}` });
   res.json({ ok: true });
 });
 
 api.delete("/admin/products/:id", requireAdmin, (req, res) => {
-  db.prepare("DELETE FROM product_overrides WHERE product_id = ?").run(clean(req.params.id, 80));
+  const pid = clean(req.params.id, 80);
+  db.prepare("DELETE FROM product_overrides WHERE product_id = ?").run(pid);
+  logEvent(req, "admin_product", { detail: `${pid} : valeurs d'origine rétablies` });
   res.json({ ok: true });
 });
 
@@ -506,6 +579,7 @@ api.patch("/admin/custom-requests/:number", requireAdmin, (req, res) => {
   const note = "adminNote" in req.body ? clean(req.body.adminNote, 1000) : r.admin_note;
   db.prepare("UPDATE custom_requests SET status = COALESCE(?, status), quote = ?, admin_note = ?, updated_at = datetime('now') WHERE id = ?")
     .run(status || null, quote, note, r.id);
+  logEvent(req, "admin_custom", { detail: `${r.number} : ${[status && `statut → ${status}`, "quote" in req.body && `devis → ${quote === null ? "aucun" : quote / 1000 + " TND"}`].filter(Boolean).join(", ") || "note"}` });
   res.json({ request: customJSON(db.prepare("SELECT * FROM custom_requests WHERE id = ?").get(r.id)) });
 });
 

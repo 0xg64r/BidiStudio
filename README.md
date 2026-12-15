@@ -57,13 +57,19 @@ cd /opt/bidi
 npm run admin -- add votre@email     # donner l'accès à /admin
 npm run admin -- list                # voir les administrateurs
 npm run admin -- remove votre@email  # retirer l'accès
+npm run admin -- reset-2fa votre@email  # si vous perdez votre téléphone
 ```
+
+Activez ensuite la **double authentification** : Mon compte → Sécurité.
 
 ## Sécurité
 
-- Mots de passe hachés (scrypt), sessions en cookie `HttpOnly` / `Secure` / `SameSite=Lax`, déconnexion des autres appareils au changement de mot de passe.
+- Double authentification (codes TOTP : Google Authenticator, 2FAS…) pour les administrateurs, sessions admin de 12 h.
+- Mots de passe hachés (scrypt), mots de passe trop courants refusés, sessions stockées hachées en base, cookie `HttpOnly` / `Secure` / `SameSite=Lax`, déconnexion des autres appareils au changement de mot de passe.
 - Limites de tentatives par adresse IP et par compte (connexion, inscription, commandes, demandes sur mesure).
 - En-têtes de sécurité : CSP stricte, HSTS, `X-Frame-Options: DENY`, `Permissions-Policy`, `nosniff`.
+- Journal de sécurité dans `/admin` → Sécurité : connexions, échecs, codes refusés, modifications de prix, de stock et de commandes (conservé 6 mois).
+- Pare-feu `ufw` (ports 22, 80, 443) et `fail2ban` contre les attaques SSH.
 - Le serveur Node n'écoute qu'en local (127.0.0.1) derrière Caddy, avec un service systemd isolé (lecture seule sauf `data/`).
 - Ne mettez jamais `.env`, `data/` ni de clé `.pem` sur GitHub ou sur le serveur web (déjà exclus).
 

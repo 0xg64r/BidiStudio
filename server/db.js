@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -113,6 +114,32 @@ if (!userCols.includes("is_admin")) {
   const legacy = (process.env.ADMIN_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
   const promote = db.prepare("UPDATE users SET is_admin = 1 WHERE lower(email) = ?");
   for (const email of legacy) promote.run(email);
+}
+
+for (const [col, type] of [["totp_secret", "TEXT"], ["totp_pending", "TEXT"], ["totp_last", "INTEGER NOT NULL DEFAULT 0"]]) {
+  if (!db.prepare("PRAGMA table_info(users)").all().some((c) => c.name === col)) db.exec(`ALTER TABLE users ADD COLUMN ${col} ${type}`);
+}
+
+db.exec(`CREATE TABLE IF NOT EXISTS security_events (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  at      TEXT NOT NULL DEFAULT (datetime('now')),
+  type    TEXT NOT NULL,
+  user_id INTEGER,
+  email   TEXT NOT NULL DEFAULT '',
+  ip      TEXT NOT NULL DEFAULT '',
+  detail  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS security_events_at ON security_events(at)`);
+
+export const sha256 = (s) => createHash("sha256").update(String(s)).digest("hex");
+
+if (db.prepare("PRAGMA user_version").get().user_version < 1) {
+  const rows = db.prepare("SELECT token FROM sessions").all();
+  const upd = db.prepare("UPDATE sessions SET token = ? WHERE token = ?");
+  db.exec("BEGIN");
+  for (const r of rows) upd.run(sha256(r.token), r.token);
+  db.exec("PRAGMA user_version = 1");
+  db.exec("COMMIT");
 }
 
 export function tx(fn) {

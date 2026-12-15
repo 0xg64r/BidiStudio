@@ -6,7 +6,14 @@ cd /opt/bidi
 echo "→ Installation de Node.js 22, Caddy (HTTPS) et SQLite…"
 sudo apt-get update -y
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt-get install -y nodejs caddy sqlite3
+sudo apt-get install -y nodejs caddy sqlite3 fail2ban ufw
+
+echo "→ Pare-feu et protection SSH…"
+sudo ufw default deny incoming && sudo ufw default allow outgoing
+sudo ufw allow 22/tcp && sudo ufw limit 22/tcp && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw allow 443/udp
+sudo ufw --force enable
+printf "[DEFAULT]\nbantime = 1h\nfindtime = 10m\nmaxretry = 5\nbackend = systemd\n\n[sshd]\nenabled = true\n" | sudo tee /etc/fail2ban/jail.local >/dev/null
+sudo systemctl enable --now fail2ban && sudo systemctl restart fail2ban
 
 echo "→ Mémoire d'échange (utile sur les petits serveurs)…"
 if ! swapon --show | grep -q /swapfile; then
