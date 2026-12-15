@@ -1,3 +1,5 @@
+[hidden] { display: none !important; }
+
 :root {
   --bg: #fbf5ee;
   --bg-alt: #f5ebdf;
@@ -1074,3 +1076,12 @@ html.anim img.is-loaded { opacity: 1; }
 #verifyBanner { margin-top: 1.4rem; }
 .verified { color: var(--ok); font-weight: 700; margin-left: .2rem; }
 .unverified { color: #8a5a00; background: #fff3d6; border-radius: 999px; padding: .05rem .45rem; font-size: .7rem; margin-left: .3rem; }
+
+.login-creds { display: grid; gap: inherit; }
+.login-creds[hidden], .tfa-step[hidden], .tfa-back[hidden], .login-forgot[hidden] { display: none; }
+.tfa-step { text-align: center; display: grid; justify-items: center; gap: .5rem; animation: pageIn .35s ease both; }
+.tfa-step-icon { width: 54px; height: 54px; border-radius: 50%; background: var(--bg-alt); color: var(--accent); display: grid; place-items: center; }
+.tfa-step-icon .ic { width: 24px; height: 24px; }
+.tfa-step .h-sm { margin: .2rem 0 0; }
+.tfa-step p { margin: 0 0 .4rem; max-width: 34ch; }
+.tfa-step .code-input { max-width: 220px; text-align: center; font-size: 1.6rem; letter-spacing: .4em; padding-left: .6em; }

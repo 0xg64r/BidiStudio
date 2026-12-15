@@ -656,6 +656,24 @@
   }
   function formError(form, msg) { const el = $(".form-error", form); if (el) { el.textContent = msg || ""; el.hidden = !msg; } }
 
+  function loginStep(f, code) {
+    $(".login-creds", f).hidden = code;
+    $("#codeField", f).hidden = !code;
+    $(".tfa-back", f).hidden = !code;
+    $(".login-forgot", f).hidden = code;
+    const b = $("button[type=submit]", f);
+    b.textContent = code ? "Vérifier" : "Se connecter"; b.dataset.label = b.textContent;
+    if (!code) { $("#codeField input", f).value = ""; formError(f, ""); $("input[name=password]", f).focus(); }
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tfa-back]"); if (b) loginStep(b.closest("form"), false);
+  });
+  document.addEventListener("input", (e) => {
+    if (e.target.name !== "code" || e.target.form?.id !== "loginForm") return;
+    e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
+    if (e.target.value.length === 6 && !$("button[type=submit]", e.target.form).disabled) e.target.form.requestSubmit();
+  });
+
   function pageLogin() {
     if (!server.ok) return needServer();
     const next = safeNext(query.get("next"));
@@ -671,12 +689,20 @@
             <button type="button" role="tab" class="${reg ? "active" : ""}" data-auth-tab="register">Créer un compte</button>
           </div>
           <form class="form" id="loginForm" ${reg ? "hidden" : ""} novalidate>
-            <label class="field"><span>Email</span><input class="input" type="email" name="email" autocomplete="email" required></label>
-            <label class="field"><span>Mot de passe</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
-            <label class="field" id="codeField" hidden><span>Code de vérification <small>(application d'authentification)</small></span><input class="input code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
+            <div class="login-creds">
+              <label class="field"><span>Email</span><input class="input" type="email" name="email" autocomplete="email" required></label>
+              <label class="field"><span>Mot de passe</span><input class="input" type="password" name="password" autocomplete="current-password" required></label>
+            </div>
+            <div class="tfa-step" id="codeField" hidden>
+              <div class="tfa-step-icon">${icon("lock")}</div>
+              <h2 class="h-sm">Vérification en deux étapes</h2>
+              <p class="muted small">Ouvrez votre application d'authentification et entrez le code à 6 chiffres affiché pour <strong>Bidi Studio</strong>.</p>
+              <input class="input code-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" aria-label="Code de vérification">
+            </div>
             <p class="form-error" role="alert" hidden></p>
             <button class="btn btn-primary btn-block" type="submit">Se connecter</button>
-            <p class="small center">Mot de passe oublié ? <a href="${wa("Bonjour, j'ai oublié le mot de passe de mon compte Bidi Studio.")}" target="_blank" rel="noopener">Écrivez-nous sur WhatsApp</a></p>
+            <p class="small center tfa-back" hidden><button type="button" class="link-btn" data-tfa-back>← Retour</button></p>
+            <p class="small center login-forgot">Mot de passe oublié ? <a href="${wa("Bonjour, j'ai oublié le mot de passe de mon compte Bidi Studio.")}" target="_blank" rel="noopener">Écrivez-nous sur WhatsApp</a></p>
           </form>
           <form class="form" id="registerForm" ${reg ? "" : "hidden"} novalidate>
             <label class="field"><span>Nom et prénom</span><input class="input" name="name" autocomplete="name" required maxlength="80"></label>
@@ -1098,11 +1124,10 @@
         return;
       }
     } catch (err) {
-      formError(f, err.message);
-      if (f.id === "loginForm" && err.data?.need2fa) {
-        const cf = $("#codeField", f); cf.hidden = false;
-        const ci = $("input", cf); ci.value = ""; ci.focus();
-      }
+      const toCode = f.id === "loginForm" && err.data?.need2fa;
+      if (toCode && $("#codeField", f).hidden) { setBusy(f, false); loginStep(f, true); formError(f, ""); }
+      else formError(f, err.message);
+      if (toCode) { const ci = $("#codeField input", f); ci.value = ""; ci.focus(); }
     }
     setBusy(f, false);
   });
