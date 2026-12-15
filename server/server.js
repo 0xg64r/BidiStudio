@@ -304,7 +304,16 @@ api.patch("/admin/orders/:number", requireAdmin, (req, res) => {
 
 const UPLOADS = resolve(root, process.env.UPLOADS_DIR || "data/uploads");
 mkdirSync(UPLOADS, { recursive: true });
-const CUSTOM_TYPES = ["set", "etui", "vide-poche", "porte-cles", "autre"];
+const CUSTOM_TYPES = ["set", "etui", "vide-poche", "porte-cles", "charms", "autre"];
+
+function cleanCharms(c) {
+  if (!c || typeof c !== "object" || !Array.isArray(c.items)) return null;
+  const items = c.items.slice(0, 6).map((i) => ({
+    shape: clean(i?.shape, 30), color: clean(i?.color, 30), finish: clean(i?.finish, 20), text: clean(i?.text, 12),
+  })).filter((i) => i.shape);
+  if (!items.length) return null;
+  return { metal: clean(c.metal, 20), clasp: clean(c.clasp, 30), items };
+}
 const CUSTOM_STATUS = ["new", "quoted", "accepted", "in_progress", "done", "cancelled"];
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -327,6 +336,7 @@ function customJSON(r, withToken = false) {
     number: r.number, status: r.status, createdAt: r.created_at,
     name: r.name, email: r.email, phone: r.phone, city: r.city,
     productType: r.product_type, baseColor: r.base_color, motifs: JSON.parse(r.motifs || "[]"),
+    charms: r.charms ? JSON.parse(r.charms) : null,
     text: r.text_to_write, details: r.details, qty: r.qty, budget: r.budget, deadline: r.deadline,
     hasSketch: !!r.sketch_file, hasReference: !!r.reference_file,
     quote: r.quote === null ? null : r.quote / 1000, adminNote: r.admin_note,
@@ -351,7 +361,9 @@ api.post("/custom-requests", (req, res) => {
   if (!type) return bad(res, "Choisissez le type de pièce.");
   const motifs = (Array.isArray(b.motifs) ? b.motifs : []).slice(0, 20).map((m) => clean(m, 40)).filter(Boolean);
   const details = clean(b.details, 2000), text = clean(b.text, 120);
-  if (!b.sketch && !b.reference && !details && !text && !motifs.length) return bad(res, "Dessinez ou décrivez votre idée pour que nous puissions la réaliser.");
+  const charms = type === "charms" ? cleanCharms(b.charms) : null;
+  if (type === "charms" && !charms) return bad(res, "Ajoutez au moins un charm.");
+  if (!b.sketch && !b.reference && !details && !text && !motifs.length && !charms) return bad(res, "Dessinez ou décrivez votre idée pour que nous puissions la réaliser.");
   const qty = Math.min(50, Math.max(1, Math.floor(Number(b.qty) || 1)));
   let sketch = null, reference = null;
   try {
@@ -359,10 +371,10 @@ api.post("/custom-requests", (req, res) => {
     reference = saveImage(b.reference, 3 * 1024 * 1024);
   } catch (e) { return bad(res, e.message, e.status || 400); }
   const r = tx(() => {
-    const ins = db.prepare(`INSERT INTO custom_requests (access_token, user_id, name, email, phone, city, product_type, base_color, motifs, text_to_write, details, qty, budget, deadline, sketch_file, reference_file)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    const ins = db.prepare(`INSERT INTO custom_requests (access_token, user_id, name, email, phone, city, product_type, base_color, motifs, text_to_write, details, qty, budget, deadline, sketch_file, reference_file, charms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       randomBytes(18).toString("base64url"), req.user?.id ?? null, name, email, phone, clean(c.city, 80), type, clean(b.baseColor, 40),
-      JSON.stringify(motifs), text, details, qty, clean(b.budget, 40), clean(b.deadline, 20), sketch, reference);
+      JSON.stringify(motifs), text, details, qty, clean(b.budget, 40), clean(b.deadline, 20), sketch, reference, charms ? JSON.stringify(charms) : "");
     const id = Number(ins.lastInsertRowid);
     db.prepare("UPDATE custom_requests SET number = ? WHERE id = ?").run(`SM-${1000 + id}`, id);
     return db.prepare("SELECT * FROM custom_requests WHERE id = ?").get(id);

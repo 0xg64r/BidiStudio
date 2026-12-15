@@ -162,7 +162,7 @@ const PRODUCTS = [
     features: { Matière: "Argile peinte, anneau métal" },
   },
   {
-    id: "bijou-sac-aventure", ref: "BS-310", name: "Bijou de sac Aventure", price: null, category: "porte-cles", custom: true, isNew: true,
+    id: "bijou-sac-aventure", ref: "BS-310", name: "Bijou de sac Aventure", price: null, category: "porte-cles", custom: true, isNew: true, compose: "charms",
     images: img("bijou-sac-aventure"),
     description: "Chaîne argentée et ses cinq charms en argile peints à la main : boussole, étoile 444, montagne enneigée, haltère et petit ordinateur. Composez le vôtre avec les symboles qui vous ressemblent.",
     features: { Matière: "Argile peinte, chaîne et mousqueton argentés", Charms: "Boussole, étoile 444, montagne, haltère, ordinateur", Personnalisation: "Choix des charms" },

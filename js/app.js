@@ -202,6 +202,7 @@
           <button class="icon-btn wish-lg" data-wish="${esc(p.id)}" aria-pressed="${wish.has(p.id)}" aria-label="Ajouter aux favoris">${icon("heart")}</button>
         </div>
         ${p.soldOut ? "" : `<button class="btn btn-wa btn-block" data-pf-wa>${icon("whatsapp")} Commander directement sur WhatsApp</button>`}
+        ${p.compose ? `<a class="btn btn-outline btn-block" href="/sur-mesure?type=${esc(p.compose)}">${icon("brush")} Composer le mien, charm par charm</a>` : ""}
         ${compact
           ? `<a class="link-more" href="/produit/${esc(p.id)}">Voir la fiche produit complète →</a>`
           : `<ul class="perks">
@@ -1029,6 +1030,7 @@
     { id: "etui", name: "Étui à briquet", desc: "Format briquet standard" },
     { id: "vide-poche", name: "Vide-poche", desc: "Pour bijoux et clés" },
     { id: "porte-cles", name: "Porte-clés", desc: "Initiale, figurine…" },
+    { id: "charms", name: "Porte-clés à charms", desc: "Composez charm par charm" },
     { id: "autre", name: "Autre idée", desc: "Feuille libre" },
   ];
   const CUSTOM_STATUS = { new: "Reçue", quoted: "Devis envoyé", accepted: "Acceptée", in_progress: "En fabrication", done: "Terminée", cancelled: "Annulée" };
@@ -1038,6 +1040,19 @@
   ];
   const INK = ["#1d1b1b", "#fbfaf7", "#df271b", "#7a1f2b", "#f4a7b9", "#f2d24b", "#9cbf9a", "#1f5a3d", "#2bb3c0", "#b9a2dc", "#8a5a3b", "#d4a64a"];
   const MOTIFS = ["Cœurs", "Fleurs", "Étoiles", "Serpent", "Damier", "Vache", "Piments", "Fruits", "Smiley", "Yeux", "Flammes", "Prénom / initiale", "Personnage", "Inscription"];
+  const CHARM_SHAPES = [
+    ["coeur", "Cœur"], ["etoile", "Étoile"], ["rond", "Médaille ronde"], ["lettre", "Lettre / initiale"], ["fleur", "Fleur"], ["lune", "Lune"],
+    ["nuage", "Nuage"], ["cerise", "Cerises"], ["boussole", "Boussole"], ["montagne", "Montagne"], ["ordi", "Ordinateur"], ["haltere", "Haltère"], ["autre", "Autre (à décrire)"],
+  ];
+  const CHARM_FINISH = ["Brillant", "Mat", "Pailleté"];
+  const CHARM_METALS = [["Argentée", "#c3c7cc"], ["Dorée", "#d4a64a"]];
+  const CHARM_CLASPS = ["Mousqueton", "Anneau porte-clés"];
+  const CHARM_MAX = 6;
+  const freshCharms = () => ({ metal: "Argentée", clasp: "Mousqueton", items: [
+    { shape: "etoile", color: "Jaune", finish: "Brillant", text: "" },
+    { shape: "coeur", color: "Rouge Bidi", finish: "Brillant", text: "" },
+    { shape: "lettre", color: "Rose", finish: "Brillant", text: "A" },
+  ] });
   const BUDGETS = ["Moins de 30 TND", "30 – 60 TND", "60 – 100 TND", "Plus de 100 TND", "Je ne sais pas encore"];
   const STUDIO_KEY = "bidi-studio-v1";
   const W = 800;
@@ -1062,11 +1077,12 @@
   const STAMP_LABEL = { heart: "♥", star: "★", sparkle: "✦", flower: "✿", smiley: "☺" };
 
   let studio = null;
-  const freshStudio = () => ({ type: "set", color: "Rose", motifs: [], strokes: [], redo: [], tool: "brush", ink: "#1d1b1b", size: 10, stamp: "heart", reference: null });
+  const freshStudio = () => ({ type: "set", color: "Rose", motifs: [], strokes: [], redo: [], tool: "brush", ink: "#1d1b1b", size: 10, stamp: "heart", reference: null, charms: freshCharms() });
   function loadStudio() {
     const saved = load(STUDIO_KEY, null);
     studio = { ...freshStudio(), ...(saved || {}), redo: [], tool: "brush" };
     if (!CUSTOM_TYPES.some((t) => t.id === studio.type)) studio.type = "set";
+    if (!Array.isArray(studio.charms?.items)) studio.charms = freshCharms();
   }
   let saveTimer;
   const flushStudio = () => { clearTimeout(saveTimer); if (studio) { const { redo, ...keep } = studio; save(STUDIO_KEY, keep); } };
@@ -1088,6 +1104,7 @@
     ctx.fillStyle = "#fbf6ef"; ctx.fillRect(0, 0, W, W);
     ctx.fillStyle = "rgba(120,90,60,.10)";
     for (let x = 20; x < W; x += 40) for (let y = 20; y < W; y += 40) { ctx.beginPath(); ctx.arc(x, y, 1.6, 0, Math.PI * 2); ctx.fill(); }
+    if (t === "charms") return drawCharms(ctx);
     if (t === "autre") return;
     const shape = pieceShape(t);
     ctx.save(); ctx.filter = "blur(18px)"; ctx.fillStyle = "rgba(60,35,20,.28)";
@@ -1106,13 +1123,106 @@
     ctx.restore();
     ctx.lineWidth = 4; ctx.strokeStyle = shade(col, -.25); ctx.stroke(shape);
   }
+  const clayOf = (name) => (CLAY.find(([n]) => n === name) || CLAY[0])[1];
+  const inkOn = (hex) => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 150 ? "#1d1b1b" : "#fbfaf7"; };
+
+  function charmPath(shape) {
+    const p = new Path2D();
+    if (shape === "coeur") p.addPath(STAMP_PATHS.heart());
+    else if (shape === "etoile") p.addPath(STAMP_PATHS.star(), new DOMMatrix().scale(1.15));
+    else if (shape === "fleur") p.addPath(STAMP_PATHS.flower(), new DOMMatrix().scale(1.1));
+    else if (shape === "lettre") rr(p, -.85, -.85, 1.7, 1.7, .32);
+    else if (shape === "nuage") { [[-.5, .1, .5], [.05, -.25, .62], [.55, .12, .45]].forEach(([x, y, r]) => { p.moveTo(x + r, y); p.arc(x, y, r, 0, 7); }); rr(p, -.95, .05, 1.9, .55, .27); }
+    else if (shape === "cerise") { p.moveTo(-.1, .45); p.arc(-.45, .45, .42, 0, 7); p.moveTo(.82, .45); p.arc(.4, .45, .42, 0, 7); }
+    else if (shape === "montagne") { p.moveTo(-1, .7); p.lineTo(-.25, -.75); p.lineTo(.1, -.2); p.lineTo(.4, -.55); p.lineTo(1, .7); p.closePath(); }
+    else if (shape === "ordi") { rr(p, -.85, -.8, 1.7, 1.2, .14); rr(p, -1, .45, 2, .4, .12); }
+    else if (shape === "haltere") { rr(p, -.95, -.55, .45, 1.1, .12); rr(p, .5, -.55, .45, 1.1, .12); rr(p, -.55, -.12, 1.1, .24, .08); }
+    else if (shape === "autre") { p.moveTo(0, -1); p.bezierCurveTo(.9, -1, 1.05, -.1, .8, .45); p.bezierCurveTo(.55, 1, -.5, 1.05, -.85, .5); p.bezierCurveTo(-1.15, -.05, -.8, -1, 0, -1); }
+    else p.arc(0, 0, 1, 0, 7);
+    return p;
+  }
+
+  function drawCharm(ctx, it, cx, cy, r) {
+    const off = document.createElement("canvas"); off.width = off.height = Math.ceil(r * 2.6);
+    const o = off.getContext("2d"), col = clayOf(it.color), ink = inkOn(col), mid = off.width / 2;
+    o.translate(mid, mid); o.scale(r, r);
+    const label = (t, x, y, size, font, color) => {
+      o.save(); o.setTransform(1, 0, 0, 1, mid + x * r, mid + y * r);
+      o.font = `${font.replace("@", Math.round(size * r) + "px")}`; o.fillStyle = color; o.textAlign = "center"; o.textBaseline = "middle";
+      o.fillText(t, 0, 0); o.restore();
+    };
+    const p = charmPath(it.shape);
+    o.fillStyle = col; o.fill(p);
+    if (it.shape === "lune") { o.globalCompositeOperation = "destination-out"; o.beginPath(); o.arc(.45, -.25, .8, 0, 7); o.fill(); o.globalCompositeOperation = "source-over"; }
+    if (it.shape === "fleur") { o.fillStyle = it.color === "Jaune" ? "#df271b" : "#f2d24b"; o.beginPath(); o.arc(0, 0, .32, 0, 7); o.fill(); }
+    if (it.shape === "cerise") { o.strokeStyle = "#1f5a3d"; o.lineWidth = .09; o.lineCap = "round"; o.beginPath(); o.moveTo(-.45, .05); o.quadraticCurveTo(-.3, -.6, .1, -.9); o.moveTo(.4, .05); o.quadraticCurveTo(.3, -.5, .1, -.9); o.stroke(); }
+    if (it.shape === "montagne") { o.fillStyle = "#fbfaf7"; o.beginPath(); o.moveTo(-.55, -.2); o.lineTo(-.25, -.75); o.lineTo(.02, -.33); o.lineTo(-.15, -.4); o.lineTo(-.3, -.22); o.closePath(); o.fill(); }
+    if (it.shape === "ordi") { o.fillStyle = "#1d1b1b"; rr2(o, -.68, -.64, 1.36, .88, .08); label(">_", -.3, -.2, .42, "600 @ Inter, sans-serif", "#e7e7e7"); }
+    if (it.shape === "boussole") {
+      o.strokeStyle = ink; o.fillStyle = ink; o.lineWidth = .06;
+      [["N", 0, -.7], ["S", 0, .7], ["E", .7, 0], ["W", -.7, 0]].forEach(([l, x, y]) => label(l, x, y, .3, "700 @ Inter, sans-serif", ink));
+      o.beginPath(); o.moveTo(0, -.45); o.lineTo(.1, 0); o.lineTo(0, .45); o.lineTo(-.1, 0); o.closePath(); o.fill();
+      o.fillStyle = "#df271b"; o.beginPath(); o.arc(0, 0, .07, 0, 7); o.fill();
+    }
+    o.lineWidth = .05; o.strokeStyle = shade(col, -.28); o.stroke(p);
+    if (it.finish === "Brillant") { const g = o.createLinearGradient(-1, -1, 1, 1); g.addColorStop(0, "rgba(255,255,255,.55)"); g.addColorStop(.4, "rgba(255,255,255,0)"); o.save(); o.clip(p); o.fillStyle = g; o.fillRect(-1.3, -1.3, 2.6, 2.6); o.restore(); }
+    if (it.finish === "Pailleté") { o.save(); o.clip(p); for (let k = 0; k < 40; k++) { o.fillStyle = k % 3 ? "rgba(255,255,255,.85)" : "rgba(212,166,74,.9)"; o.beginPath(); o.arc(Math.sin(k * 12.9898) * .9, Math.cos(k * 78.233) * .9, .035, 0, 7); o.fill(); } o.restore(); }
+    const txt = (it.text || "").trim() || (it.shape === "autre" ? "?" : "");
+    if (txt) {
+      const big = it.shape === "lettre" || txt.length <= 2;
+      let px = Math.round((big ? 1.05 : .62) * r);
+      o.save(); o.setTransform(1, 0, 0, 1, 0, 0); o.font = `600 ${px}px Caveat, cursive`;
+      while (o.measureText(txt).width > 1.45 * r && px > 10) { px -= 2; o.font = `600 ${px}px Caveat, cursive`; }
+      o.restore();
+      label(txt, 0, it.shape === "ordi" ? .65 : it.shape === "coeur" ? -.05 : .08, px / r, "600 @ Caveat, cursive", it.shape === "ordi" ? "#1d1b1b" : ink);
+    }
+    ctx.save(); ctx.filter = "blur(8px)"; ctx.globalAlpha = .3; ctx.drawImage(off, cx - mid + 6, cy - mid + 12); ctx.restore();
+    ctx.drawImage(off, cx - mid, cy - mid);
+  }
+
+  function chainLinks(ctx, x1, y1, x2, y2, metal) {
+    const len = Math.hypot(x2 - x1, y2 - y1), n = Math.max(1, Math.round(len / 22)), a = Math.atan2(y2 - y1, x2 - x1);
+    ctx.lineWidth = 4.5; ctx.strokeStyle = shade(metal, -.22);
+    for (let i = 0; i < n; i++) {
+      const t = (i + .5) / n;
+      ctx.save(); ctx.translate(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t); ctx.rotate(a);
+      ctx.beginPath(); ctx.ellipse(0, 0, 13, i % 2 ? 3 : 7, 0, 0, 7); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawCharms(ctx) {
+    const c = studio.charms, metal = (CHARM_METALS.find(([n]) => n === c.metal) || CHARM_METALS[0])[1];
+    const items = c.items.slice(0, CHARM_MAX), n = items.length;
+    ctx.lineCap = "round";
+    if (c.clasp === "Mousqueton") {
+      ctx.lineWidth = 12; ctx.strokeStyle = metal; ctx.beginPath(); ctx.roundRect(378, 30, 44, 92, 22); ctx.stroke();
+      ctx.lineWidth = 3; ctx.strokeStyle = shade(metal, -.25); ctx.beginPath(); ctx.roundRect(378, 30, 44, 92, 22); ctx.stroke();
+      ctx.lineWidth = 9; ctx.strokeStyle = metal; ctx.beginPath(); ctx.arc(400, 142, 18, 0, 7); ctx.stroke();
+    } else {
+      ctx.lineWidth = 10; ctx.strokeStyle = metal; ctx.beginPath(); ctx.arc(400, 92, 62, 0, 7); ctx.stroke();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = shade(metal, -.25); ctx.beginPath(); ctx.arc(400, 92, 57, 0, 7); ctx.stroke();
+    }
+    if (!n) return;
+    const top = 160, gap = Math.min(96, 470 / Math.max(1, n - 1 || 1)), r = n > 4 ? 54 : 64;
+    const last = top + 30 + (n - 1) * gap;
+    chainLinks(ctx, 400, top, 400, last + 8, metal);
+    items.forEach((it, i) => {
+      const ay = top + 30 + i * gap, side = n === 1 ? 0 : i % 2 ? 1 : -1;
+      const cx = 400 + side * (r + 40), cy = ay + (side ? 46 : 30) + r;
+      chainLinks(ctx, 400, ay, cx, cy - r - 4, metal);
+      ctx.lineWidth = 5; ctx.strokeStyle = metal; ctx.beginPath(); ctx.arc(cx, cy - r - 4, 8, 0, 7); ctx.stroke();
+      drawCharm(ctx, it, cx, cy, r);
+    });
+  }
+
   function rr2(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); ctx.fill(); }
 
   function drawGloss() {
     const c = $("#cvGloss"); if (!c) return;
     const ctx = c.getContext("2d");
     ctx.clearRect(0, 0, W, W);
-    if (studio.type === "autre") return;
+    if (studio.type === "autre" || studio.type === "charms") return;
     const shape = pieceShape(studio.type);
     ctx.save(); ctx.clip(shape);
     const g = ctx.createLinearGradient(0, 0, W, W);
@@ -1152,7 +1262,7 @@
     const ctx = c.getContext("2d");
     ctx.clearRect(0, 0, W, W);
     ctx.save();
-    if (studio.type !== "autre") ctx.clip(pieceShape(studio.type));
+    if (studio.type !== "autre" && studio.type !== "charms") ctx.clip(pieceShape(studio.type));
     studio.strokes.forEach((s) => renderStroke(ctx, s));
     ctx.restore();
     $("#stUndo") && ($("#stUndo").disabled = !studio.strokes.length);
@@ -1162,7 +1272,7 @@
   const renderStudio = () => { drawBase(); drawPaint(); drawGloss(); };
 
   function exportSketch() {
-    if (!studio.strokes.length) return null;
+    if (!studio.strokes.length && studio.type !== "charms") return null;
     const out = document.createElement("canvas"); out.width = out.height = W;
     const ctx = out.getContext("2d");
     ["#cvBase", "#cvPaint", "#cvGloss"].forEach((id) => ctx.drawImage($(id), 0, 0));
@@ -1208,7 +1318,8 @@
     if (!studio) loadStudio();
     document.title = "Atelier sur mesure — Bidi Studio";
     const u = me || {};
-    const chips = (name, list, sel) => list.map((v) => `<label class="chip-check"><input type="checkbox" name="${name}" value="${esc(v)}" ${sel.includes(v) ? "checked" : ""}><span>${esc(v)}</span></label>`).join("");
+    const want = query.get("type");
+    if (want && CUSTOM_TYPES.some((t) => t.id === want)) studio.type = want;
     app.innerHTML = `
       <div class="page-head cm-head"><div class="container">
         ${crumbs([["Sur mesure"]])}
@@ -1256,13 +1367,7 @@
               ${CUSTOM_TYPES.map((t) => `<label class="cm-type"><input type="radio" name="productType" value="${t.id}" ${studio.type === t.id ? "checked" : ""}><span class="cm-type-ic">${typeIcon(t.id)}</span><strong>${t.name}</strong><small>${t.desc}</small></label>`).join("")}
             </div>
           </fieldset>
-          <fieldset class="co-block">
-            <legend><span>2</span> Couleur & motifs</legend>
-            <p class="pf-label">Couleur de base : <strong id="clayLabel">${esc(studio.color)}</strong></p>
-            <div class="swatches clay">${CLAY.map(([n, h]) => `<button type="button" class="swatch ${studio.color === n ? "active" : ""}" data-clay="${esc(n)}" style="--sw:${h}" aria-label="${esc(n)}" title="${esc(n)}"></button>`).join("")}</div>
-            <p class="pf-label" style="margin-top:1.2rem">Motifs qui vous inspirent <small class="muted">(plusieurs choix possibles)</small></p>
-            <div class="chips">${chips("motifs", MOTIFS, studio.motifs)}</div>
-          </fieldset>
+          <fieldset class="co-block" id="cmStep2">${step2HTML()}</fieldset>
           <fieldset class="co-block">
             <legend><span>3</span> Votre idée</legend>
             <div class="form-2">
@@ -1300,12 +1405,48 @@
     if (document.fonts?.load) document.fonts.load('600 40px Caveat').then(drawPaint).catch(() => {});
   }
 
+  function step2HTML() {
+    if (studio.type === "charms") {
+      const c = studio.charms;
+      return `
+        <legend><span>2</span> Vos charms</legend>
+        <p class="pf-label">Chaîne : <strong>${esc(c.metal)}</strong></p>
+        <div class="cm-opts">${CHARM_METALS.map(([n, h]) => `<button type="button" class="cm-opt ${c.metal === n ? "active" : ""}" data-charm-metal="${esc(n)}"><i style="--sw:${h}"></i>${esc(n)}</button>`).join("")}</div>
+        <p class="pf-label">Attache : <strong>${esc(c.clasp)}</strong></p>
+        <div class="cm-opts">${CHARM_CLASPS.map((n) => `<button type="button" class="cm-opt ${c.clasp === n ? "active" : ""}" data-charm-clasp="${esc(n)}">${esc(n)}</button>`).join("")}</div>
+        <p class="pf-label">Charms <small class="muted">(${c.items.length}/${CHARM_MAX}, choisissez le style de chacun)</small></p>
+        <ol class="charm-list">${c.items.map((it, i) => `
+          <li class="charm-row" data-ci="${i}">
+            <div class="charm-top">
+              <span class="charm-num">${i + 1}</span>
+              <select class="input input-sm" data-charm="shape" aria-label="Forme du charm ${i + 1}">${CHARM_SHAPES.map(([k, l]) => `<option value="${k}" ${it.shape === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+              <select class="input input-sm" data-charm="finish" aria-label="Finition du charm ${i + 1}">${CHARM_FINISH.map((f) => `<option ${it.finish === f ? "selected" : ""}>${f}</option>`).join("")}</select>
+              <button type="button" class="charm-del" data-charm-del aria-label="Retirer le charm ${i + 1}" ${c.items.length < 2 ? "disabled" : ""}>×</button>
+            </div>
+            <div class="swatches mini">${CLAY.map(([n, h]) => `<button type="button" class="swatch ${it.color === n ? "active" : ""}" data-charm-color="${esc(n)}" style="--sw:${h}" aria-label="${esc(n)}" title="${esc(n)}"></button>`).join("")}</div>
+            <input class="input input-sm" data-charm="text" maxlength="12" value="${esc(it.text)}" placeholder="Texte ou initiale (facultatif)">
+          </li>`).join("")}</ol>
+        ${c.items.length < CHARM_MAX ? `<button type="button" class="btn btn-outline btn-sm" data-charm-add>+ Ajouter un charm</button>` : ""}
+        <p class="small muted" style="margin-top:.8rem">L'aperçu de la pièce se met à jour en direct. Vous pouvez aussi dessiner dessus pour préciser une idée.</p>`;
+    }
+    const chips = (name, list, sel) => list.map((v) => `<label class="chip-check"><input type="checkbox" name="${name}" value="${esc(v)}" ${sel.includes(v) ? "checked" : ""}><span>${esc(v)}</span></label>`).join("");
+    return `
+      <legend><span>2</span> Couleur & motifs</legend>
+      <p class="pf-label">Couleur de base : <strong id="clayLabel">${esc(studio.color)}</strong></p>
+      <div class="swatches clay">${CLAY.map(([n, h]) => `<button type="button" class="swatch ${studio.color === n ? "active" : ""}" data-clay="${esc(n)}" style="--sw:${h}" aria-label="${esc(n)}" title="${esc(n)}"></button>`).join("")}</div>
+      <p class="pf-label" style="margin-top:1.2rem">Motifs qui vous inspirent <small class="muted">(plusieurs choix possibles)</small></p>
+      <div class="chips">${chips("motifs", MOTIFS, studio.motifs)}</div>`;
+  }
+  const refreshStep2 = () => { const el = $("#cmStep2"); if (el) el.innerHTML = step2HTML(); };
+  const charmSummary = (c) => c ? [`Chaîne ${c.metal}, ${c.clasp}`, ...c.items.map((it, i) => `${i + 1}. ${CHARM_SHAPES.find(([k]) => k === it.shape)?.[1] || it.shape} · ${it.color} · ${it.finish}${it.text ? ` · « ${it.text} »` : ""}`)] : [];
+
   function typeIcon(id) {
     const svgs = {
       set: '<svg viewBox="0 0 48 48"><ellipse cx="18" cy="30" rx="14" ry="8"/><path d="M4 30v3c0 4.4 6.3 8 14 8s14-3.6 14-8v-3"/><rect x="34" y="12" width="9" height="28" rx="3"/></svg>',
       etui: '<svg viewBox="0 0 48 48"><rect x="16" y="10" width="16" height="32" rx="5"/><rect x="18" y="5" width="12" height="6" rx="1.5"/></svg>',
       "vide-poche": '<svg viewBox="0 0 48 48"><rect x="6" y="16" width="36" height="20" rx="7"/><rect x="11" y="20" width="26" height="12" rx="4"/></svg>',
       "porte-cles": '<svg viewBox="0 0 48 48"><circle cx="24" cy="9" r="5"/><path d="M24 14v5"/><path d="M24 19c9 0 13 6 11 13s-8 10-11 10-9-3-11-10 2-13 11-13Z"/></svg>',
+      charms: '<svg viewBox="0 0 48 48"><rect x="20" y="3" width="8" height="12" rx="4"/><path d="M24 15v26"/><path d="M24 22l-8 4M24 32l8 3"/><path d="M13 27l1.5 3 3.3.4-2.4 2.3.6 3.3-3-1.6-3 1.6.6-3.3-2.4-2.3 3.3-.4Z"/><circle cx="35" cy="39" r="4.5"/></svg>',
       autre: '<svg viewBox="0 0 48 48"><path d="M10 38l4-12 18-18 8 8-18 18-12 4Z"/><path d="M28 12l8 8"/></svg>',
     };
     return svgs[id];
@@ -1373,6 +1514,21 @@
       else if (a === "clear" && studio.strokes.length && confirm("Effacer tout le dessin ?")) { studio.redo = []; studio.strokes = []; }
       drawPaint(); saveStudio(); return;
     }
+    if ((el = e.target.closest("[data-charm-metal]"))) { studio.charms.metal = el.dataset.charmMetal; refreshStep2(); drawBase(); saveStudio(); return; }
+    if ((el = e.target.closest("[data-charm-clasp]"))) { studio.charms.clasp = el.dataset.charmClasp; refreshStep2(); drawBase(); saveStudio(); return; }
+    if ((el = e.target.closest("[data-charm-color]"))) {
+      studio.charms.items[Number(el.closest("[data-ci]").dataset.ci)].color = el.dataset.charmColor;
+      el.parentElement.querySelectorAll(".swatch").forEach((b) => b.classList.toggle("active", b === el));
+      drawBase(); saveStudio(); return;
+    }
+    if (e.target.closest("[data-charm-add]")) {
+      if (studio.charms.items.length < CHARM_MAX) studio.charms.items.push({ shape: CHARM_SHAPES[studio.charms.items.length % 8][0], color: CLAY[(studio.charms.items.length * 3) % CLAY.length][0], finish: "Brillant", text: "" });
+      refreshStep2(); drawBase(); saveStudio(); return;
+    }
+    if ((el = e.target.closest("[data-charm-del]"))) {
+      if (studio.charms.items.length > 1) studio.charms.items.splice(Number(el.closest("[data-ci]").dataset.ci), 1);
+      refreshStep2(); drawBase(); saveStudio(); return;
+    }
     if (e.target.closest("[data-ref-remove]")) {
       e.preventDefault(); studio.reference = null; $("#uploadBox").classList.remove("has-file"); $(".upload-full img")?.remove(); saveStudio(); return;
     }
@@ -1383,7 +1539,8 @@
   document.addEventListener("change", async (e) => {
     if (!studio || !$("#customForm")) return;
     const t = e.target;
-    if (t.name === "productType") { studio.type = t.value; renderStudio(); flushStudio(); }
+    if (t.name === "productType") { studio.type = t.value; refreshStep2(); renderStudio(); flushStudio(); }
+    else if (t.matches("select[data-charm]")) { studio.charms.items[Number(t.closest("[data-ci]").dataset.ci)][t.dataset.charm] = t.value; drawBase(); saveStudio(); }
     else if (t.name === "motifs") { studio.motifs = $$('input[name="motifs"]:checked').map((i) => i.value); saveStudio(); }
     else if (t.id === "refInput" && t.files[0]) {
       try {
@@ -1399,6 +1556,7 @@
     if (!studio || !$("#customForm")) return;
     const t = e.target;
     if (t.id === "stText") studio.textDraft = t.value;
+    else if (t.matches("input[data-charm]")) { studio.charms.items[Number(t.closest("[data-ci]").dataset.ci)].text = t.value; drawBase(); }
     else if (["details", "text", "qty", "budget", "deadline"].includes(t.name)) studio[t.name] = t.value;
     else return;
     saveStudio();
@@ -1412,7 +1570,8 @@
     const typeName = CUSTOM_TYPES.find((t) => t.id === studio.type)?.name;
     if (!server.ok) {
       if (sketch) { const a = document.createElement("a"); a.href = sketch; a.download = "mon-idee-bidi-studio.png"; a.click(); }
-      window.open(wa(`Bonjour Bidi Studio ! Demande sur mesure :\n• Pièce : ${typeName}\n• Couleur : ${studio.color}\n• Motifs : ${studio.motifs.join(", ") || "—"}\n• Texte : ${d.text || "—"}\n• Idée : ${d.details || "—"}\n• Budget : ${d.budget || "—"}\n\nNom : ${d.name}\n(Je joins mon dessin en image.)`), "_blank", "noopener");
+      const look = studio.type === "charms" ? charmSummary(studio.charms).map((l) => `\n   ${l}`).join("") : `\n• Couleur : ${studio.color}\n• Motifs : ${studio.motifs.join(", ") || "—"}`;
+      window.open(wa(`Bonjour Bidi Studio ! Demande sur mesure :\n• Pièce : ${typeName}${look}\n• Texte : ${d.text || "—"}\n• Idée : ${d.details || "—"}\n• Budget : ${d.budget || "—"}\n\nNom : ${d.name}\n(Je joins mon dessin en image.)`), "_blank", "noopener");
       return;
     }
     setBusy(f, true);
@@ -1422,6 +1581,7 @@
         body: {
           productType: studio.type, baseColor: studio.color, motifs: studio.motifs, text: d.text, details: d.details,
           qty: d.qty, budget: d.budget, deadline: d.deadline, sketch, reference: studio.reference,
+          charms: studio.type === "charms" ? studio.charms : undefined,
           customer: { name: d.name, phone: d.phone, email: d.email, city: d.city },
         },
       });
@@ -1474,7 +1634,8 @@
                 ${r.hasReference ? `<a href="/api/custom-requests/${esc(r.number)}/reference" target="_blank" rel="noopener"><img src="/api/custom-requests/${esc(r.number)}/reference" alt="Photo d'inspiration" loading="lazy"><small>Inspiration</small></a>` : ""}
               </div>
               <div class="ao-info">
-                <p><strong>Couleur :</strong> ${esc(r.baseColor || "—")}<br><strong>Motifs :</strong> ${esc(r.motifs.join(", ") || "—")}<br><strong>Texte :</strong> ${esc(r.text || "—")}<br>
+                ${r.charms ? `<p><strong>Charms :</strong><br>${charmSummary(r.charms).map(esc).join("<br>")}</p>` : ""}
+                <p>${r.charms ? "" : `<strong>Couleur :</strong> ${esc(r.baseColor || "—")}<br><strong>Motifs :</strong> ${esc(r.motifs.join(", ") || "—")}<br>`}<strong>Texte :</strong> ${esc(r.text || "—")}<br>
                 <strong>Quantité :</strong> ${r.qty} · <strong>Budget :</strong> ${esc(r.budget || "—")}${r.deadline ? ` · <strong>Pour le :</strong> ${esc(r.deadline)}` : ""}</p>
                 ${r.details ? `<p class="cm-quote">« ${esc(r.details)} »</p>` : ""}
                 <p>${r.email ? esc(r.email) + "<br>" : ""}<a href="tel:${esc(r.phone.replace(/\s/g, ""))}">${esc(r.phone)}</a></p>

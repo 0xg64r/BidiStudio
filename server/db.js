@@ -96,6 +96,9 @@ db.exec(`
   );
 `);
 
+const customCols = db.prepare("PRAGMA table_info(custom_requests)").all().map((c) => c.name);
+if (!customCols.includes("charms")) db.exec("ALTER TABLE custom_requests ADD COLUMN charms TEXT NOT NULL DEFAULT ''");
+
 export function tx(fn) {
   db.exec("BEGIN");
   try { const r = fn(); db.exec("COMMIT"); return r; }
