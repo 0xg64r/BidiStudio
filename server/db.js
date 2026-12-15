@@ -99,6 +99,14 @@ db.exec(`
 const customCols = db.prepare("PRAGMA table_info(custom_requests)").all().map((c) => c.name);
 if (!customCols.includes("charms")) db.exec("ALTER TABLE custom_requests ADD COLUMN charms TEXT NOT NULL DEFAULT ''");
 
+const userCols = db.prepare("PRAGMA table_info(users)").all().map((c) => c.name);
+if (!userCols.includes("is_admin")) {
+  db.exec("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0");
+  const legacy = (process.env.ADMIN_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  const promote = db.prepare("UPDATE users SET is_admin = 1 WHERE lower(email) = ?");
+  for (const email of legacy) promote.run(email);
+}
+
 export function tx(fn) {
   db.exec("BEGIN");
   try { const r = fn(); db.exec("COMMIT"); return r; }

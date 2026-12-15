@@ -29,7 +29,6 @@ npm start          # puis ouvrir http://localhost:8080
 ```
 
 Réglages dans le fichier `.env` (copie de `.env.example`) :
-- `ADMIN_EMAILS` : votre email → créez un compte avec cet email puis allez sur `/admin` pour gérer les commandes.
 - `DELIVERY_FEE` / `FREE_SHIPPING_FROM` : frais de livraison et seuil de livraison offerte (TND).
 - `KONNECT_API_KEY`, `KONNECT_WALLET_ID`, `KONNECT_ENV` : paiement en ligne (voir plus bas).
 
@@ -37,7 +36,7 @@ Réglages dans le fichier `.env` (copie de `.env.example`) :
 ## Comptes, commandes et paiement
 
 - **Comptes clients** : inscription, connexion, profil + adresse, historique et suivi des commandes (`/compte`).
-  Commander sans compte reste possible ; ces commandes sont rattachées au compte créé plus tard avec le même email.
+  Commander sans compte reste possible ; la commande rejoint le compte créé ensuite depuis le même navigateur (lien privé de la commande + même email).
 - **Paiement à la livraison** (espèces) ou **paiement en ligne** via [Konnect](https://konnect.network) :
   carte bancaire, e-DINAR, wallet. Le serveur recalcule toujours les prix depuis `js/products.js`
   et revérifie chaque paiement auprès de Konnect avant de marquer une commande « payée ».
@@ -49,7 +48,26 @@ Réglages dans le fichier `.env` (copie de `.env.example`) :
   `/admin` → « Sur mesure » avec le dessin : fixez un devis et un statut, le client les voit dans son compte.
 - Les données sont dans `data/shop.db` et les dessins/photos dans `data/uploads/` : **sauvegardez le dossier `data/`**.
 
-### Activer le vrai paiement Konnect
+#### Administrateurs
+
+Créez votre compte sur le site, puis sur le serveur :
+
+```sh
+cd /opt/bidi
+npm run admin -- add votre@email     # donner l'accès à /admin
+npm run admin -- list                # voir les administrateurs
+npm run admin -- remove votre@email  # retirer l'accès
+```
+
+## Sécurité
+
+- Mots de passe hachés (scrypt), sessions en cookie `HttpOnly` / `Secure` / `SameSite=Lax`, déconnexion des autres appareils au changement de mot de passe.
+- Limites de tentatives par adresse IP et par compte (connexion, inscription, commandes, demandes sur mesure).
+- En-têtes de sécurité : CSP stricte, HSTS, `X-Frame-Options: DENY`, `Permissions-Policy`, `nosniff`.
+- Le serveur Node n'écoute qu'en local (127.0.0.1) derrière Caddy, avec un service systemd isolé (lecture seule sauf `data/`).
+- Ne mettez jamais `.env`, `data/` ni de clé `.pem` sur GitHub ou sur le serveur web (déjà exclus).
+
+## Activer le vrai paiement Konnect
 
 1. Créez un compte marchand sur https://dashboard.konnect.network (test : https://dashboard.sandbox.konnect.network).
 2. Récupérez la clé API et l'identifiant de wallet, puis mettez-les dans `.env`.

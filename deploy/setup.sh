@@ -20,11 +20,22 @@ mkdir -p data/backups
 
 if [[ $SITE =~ ^[0-9.]+$ ]]; then BASE="http://$SITE"; CADDY_SITE=":80"; else BASE="https://$SITE"; CADDY_SITE="$SITE"; fi
 if [ ! -f .env ]; then
-  cp .env.example .env
-  sed -i "s|^BASE_URL=.*|BASE_URL=$BASE|" .env
-  echo "NODE_ENV=production" >> .env
-  echo "→ Fichier .env créé. Complétez ADMIN_EMAILS (et Konnect plus tard) : nano /opt/bidi/.env"
+  umask 077
+  cat > .env <<ENV
+PORT=8080
+HOST=127.0.0.1
+BASE_URL=$BASE
+NODE_ENV=production
+DELIVERY_FEE=7
+FREE_SHIPPING_FROM=
+KONNECT_API_KEY=
+KONNECT_WALLET_ID=
+KONNECT_ENV=sandbox
+ENV
+  echo "→ Fichier .env créé (nano /opt/bidi/.env pour Konnect plus tard)."
+  echo "→ Administrateur : créez votre compte sur le site, puis : cd /opt/bidi && npm run admin -- add votre@email"
 fi
+chmod 600 .env
 
 echo "→ Service de la boutique…"
 sed "s|__USER__|$USER|" deploy/bidi.service | sudo tee /etc/systemd/system/bidi.service >/dev/null

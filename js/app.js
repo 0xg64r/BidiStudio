@@ -657,7 +657,7 @@
 
   function pageLogin() {
     if (!server.ok) return needServer();
-    const next = query.get("next") || "compte";
+    const next = safeNext(query.get("next"));
     if (me) return go(`/${next}`, true);
     const reg = query.get("mode") === "inscription";
     document.title = "Mon compte — Bidi Studio";
@@ -831,6 +831,20 @@
     $("#placeOrder").dataset.online = `Payer ${fmt(grand)}`;
   }
 
+  const CLAIMS_KEY = "bidi-claims";
+  const safeNext = (n) => (/^[a-z0-9-]+(\/[A-Za-z0-9-]+)?$/.test(n || "") ? n : "compte");
+  function rememberClaim(kind, number, token) {
+    if (me || !number || !token) return;
+    const list = load(CLAIMS_KEY, []).filter((c) => c.number !== number).slice(-19);
+    list.push({ kind, number, token }); save(CLAIMS_KEY, list);
+  }
+  async function claimPending() {
+    const list = load(CLAIMS_KEY, []);
+    if (!list.length) return;
+    await Promise.all(list.map((c) => apiFetch(`/${c.kind}/${encodeURIComponent(c.number)}?t=${encodeURIComponent(c.token)}`).catch(() => {})));
+    save(CLAIMS_KEY, null);
+  }
+
   async function pageOrder(number) {
     if (!server.ok) return needServer();
     const seq = routeSeq, t = query.get("t");
@@ -959,7 +973,8 @@
         const r = await apiFetch(f.id === "loginForm" ? "/auth/login" : "/auth/register", { method: "POST", body: d });
         me = r.user; updateAccountUI();
         toast(`${icon("check")} ${f.id === "loginForm" ? "Bon retour" : "Bienvenue"}, ${esc(me.name.split(" ")[0])} !`, true);
-        go(`/${query.get("next") || "compte"}`);
+        await claimPending();
+        go(`/${safeNext(query.get("next"))}`);
       } else if (f.id === "profileForm") {
         me = (await apiFetch("/me", { method: "PUT", body: d })).user; updateAccountUI();
         toast(`${icon("check")} Informations enregistrées`, true);
@@ -978,6 +993,7 @@
         cart = []; save(STORE.cart, cart); renderCart();
         if (r.payUrl) { location.href = r.payUrl; return; }
         if (r.paymentError) toast(r.paymentError);
+        rememberClaim("orders", r.order.number, r.order.accessToken);
         go(`/commande/${r.order.number}?t=${r.order.accessToken}&nouvelle=1`);
         return;
       }
@@ -1453,6 +1469,7 @@
   }
 
   function customSuccess(r, sketch) {
+    rememberClaim("custom-requests", r.number, r.accessToken);
     app.innerHTML = `
       <div class="container section cm-done">
         <div class="cm-done-card">

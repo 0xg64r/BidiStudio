@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypto";
 import { db } from "./db.js";
 
 const COOKIE = "bidi_sid";
@@ -11,7 +11,15 @@ export function hashPassword(pw) {
   return `scrypt$${salt.toString("hex")}$${hash.toString("hex")}`;
 }
 
+export const MAX_PASSWORD = 200;
+
+export function safeEqual(a, b) {
+  const x = createHash("sha256").update(String(a ?? "")).digest(), y = createHash("sha256").update(String(b ?? "")).digest();
+  return timingSafeEqual(x, y) && String(a ?? "") === String(b ?? "");
+}
+
 export function verifyPassword(pw, stored) {
+  if (String(pw).length > MAX_PASSWORD) return false;
   const [algo, saltHex, hashHex] = String(stored).split("$");
   if (algo !== "scrypt" || !saltHex || !hashHex) return false;
   const expected = Buffer.from(hashHex, "hex");
@@ -29,10 +37,14 @@ export function createSession(res, userId) {
   res.cookie(COOKIE, token, { httpOnly: true, sameSite: "lax", secure: secureCookie, maxAge: SESSION_DAYS * 864e5, path: "/" });
 }
 
+export function revokeOtherSessions(req, userId) {
+  db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ?").run(userId, readCookie(req) || "");
+}
+
 export function destroySession(req, res) {
   const token = readCookie(req);
   if (token) db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
-  res.clearCookie(COOKIE, { path: "/" });
+  res.clearCookie(COOKIE, { httpOnly: true, sameSite: "lax", secure: secureCookie, path: "/" });
 }
 
 function readCookie(req) {
@@ -44,8 +56,7 @@ function readCookie(req) {
   return null;
 }
 
-export const isAdmin = (user) =>
-  !!user && (process.env.ADMIN_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean).includes(user.email.toLowerCase());
+export const isAdmin = (user) => !!user && user.is_admin === 1;
 
 export function loadUser(req, _res, next) {
   req.user = null;

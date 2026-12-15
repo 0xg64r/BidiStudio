@@ -6,13 +6,14 @@ import { fileURLToPath } from "node:url";
 import { db, tx } from "./db.js";
 import { catalog, toMillimes, hasPrice } from "./catalog.js";
 import {
-  hashPassword, checkLogin, createSession, destroySession, loadUser,
-  requireUser, requireAdmin, publicUser, isAdmin, verifyPassword,
+  hashPassword, checkLogin, createSession, destroySession, loadUser, revokeOtherSessions,
+  requireUser, requireAdmin, publicUser, isAdmin, verifyPassword, safeEqual, MAX_PASSWORD,
 } from "./auth.js";
 import { paymentMode, initPayment, getPayment } from "./konnect.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.PORT || 8080);
+const HOST = process.env.HOST || "127.0.0.1";
 const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, "");
 const DELIVERY_FEE = toMillimes(process.env.DELIVERY_FEE ?? 7);
 const FREE_FROM = process.env.FREE_SHIPPING_FROM ? toMillimes(process.env.FREE_SHIPPING_FROM) : null;
@@ -21,16 +22,36 @@ const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data: blob:",
+  "media-src 'self'",
+  "connect-src 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  ...(BASE_URL.startsWith("https://") ? ["upgrade-insecure-requests"] : []),
+].join("; ");
+
 app.use((req, res, next) => {
   res.set({
+    "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
-    "X-Frame-Options": "SAMEORIGIN",
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
   });
+  if (BASE_URL.startsWith("https://")) res.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   next();
 });
 
-const statics = { maxAge: "1h" };
+const statics = { maxAge: "1h", dotfiles: "deny", index: false, redirect: false };
 app.use("/css", express.static(resolve(root, "css"), statics));
 app.use("/js", express.static(resolve(root, "js"), statics));
 app.use("/images", express.static(resolve(root, "images"), { ...statics, maxAge: "7d" }));
@@ -57,11 +78,15 @@ const bad = (res, error, code = 400) => res.status(code).json({ error });
 const hits = new Map();
 function limit(key, max, windowMs) {
   const now = Date.now();
+  if (hits.size > 50000) hits.clear();
   const h = (hits.get(key) || []).filter((t) => now - t < windowMs);
   h.push(now); hits.set(key, h);
   return h.length > max;
 }
-setInterval(() => hits.clear(), 3600e3).unref();
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, h] of hits) if (!h.length || now - h.at(-1) > 3600e3) hits.delete(k);
+}, 600e3).unref();
 
 api.get("/config", (_req, res) => {
   res.json({
@@ -72,20 +97,17 @@ api.get("/config", (_req, res) => {
 });
 
 api.post("/auth/register", (req, res) => {
-  if (limit(`reg:${req.ip}`, 10, 3600e3)) return bad(res, "Trop de tentatives, réessayez plus tard.", 429);
+  if (limit(`reg:${req.ip}`, 10, 3600e3) || limit("reg:all", 300, 3600e3)) return bad(res, "Trop de tentatives, réessayez plus tard.", 429);
   const name = clean(req.body.name, 80), email = clean(req.body.email, 120).toLowerCase(), password = String(req.body.password || "");
   const phone = clean(req.body.phone, 30);
   if (!name) return bad(res, "Indiquez votre nom.");
   if (!isEmail(email)) return bad(res, "Adresse email invalide.");
   if (password.length < 8) return bad(res, "Le mot de passe doit contenir au moins 8 caractères.");
+  if (password.length > MAX_PASSWORD) return bad(res, "Mot de passe trop long.");
   if (db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) return bad(res, "Un compte existe déjà avec cet email.", 409);
   const { lastInsertRowid } = db.prepare("INSERT INTO users (email, password_hash, name, phone) VALUES (?, ?, ?, ?)")
     .run(email, hashPassword(password), name, phone);
   const id = Number(lastInsertRowid);
-  db.prepare("UPDATE orders SET user_id = ? WHERE user_id IS NULL AND lower(email) = ?").run(id, email);
-  db.prepare("UPDATE custom_requests SET user_id = ? WHERE user_id IS NULL AND lower(email) = ?").run(id, email);
-  const last = db.prepare("SELECT phone, city, address FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 1").get(id);
-  if (last) db.prepare("UPDATE users SET phone = COALESCE(NULLIF(phone, ''), ?), city = ?, address = ? WHERE id = ?").run(last.phone, last.city, last.address, id);
   createSession(res, id);
   res.status(201).json({ user: publicUser(db.prepare("SELECT * FROM users WHERE id = ?").get(id)) });
 });
@@ -93,6 +115,7 @@ api.post("/auth/register", (req, res) => {
 api.post("/auth/login", (req, res) => {
   if (limit(`login:${req.ip}`, 20, 15 * 60e3)) return bad(res, "Trop de tentatives, réessayez dans quelques minutes.", 429);
   const email = clean(req.body.email, 120).toLowerCase();
+  if (limit(`login-acct:${email}`, 10, 15 * 60e3)) return bad(res, "Trop de tentatives sur ce compte, réessayez dans quelques minutes.", 429);
   const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
   if (!checkLogin(user, String(req.body.password || ""))) return bad(res, "Email ou mot de passe incorrect.", 401);
   createSession(res, user.id);
@@ -112,10 +135,13 @@ api.put("/me", requireUser, (req, res) => {
 });
 
 api.put("/me/password", requireUser, (req, res) => {
+  if (limit(`pw:${req.user.id}`, 10, 15 * 60e3)) return bad(res, "Trop de tentatives, réessayez dans quelques minutes.", 429);
   const next = String(req.body.next || "");
   if (!verifyPassword(String(req.body.current || ""), req.user.password_hash)) return bad(res, "Mot de passe actuel incorrect.", 401);
   if (next.length < 8) return bad(res, "Le nouveau mot de passe doit contenir au moins 8 caractères.");
+  if (next.length > MAX_PASSWORD) return bad(res, "Mot de passe trop long.");
   db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(next), req.user.id);
+  revokeOtherSessions(req, req.user.id);
   res.json({ ok: true });
 });
 
@@ -135,12 +161,15 @@ function findOrderFor(req) {
   const o = db.prepare("SELECT * FROM orders WHERE number = ?").get(clean(req.params.number, 40));
   if (!o) return null;
   const owner = req.user && o.user_id === req.user.id;
-  const tokenOk = req.query.t && String(req.query.t) === o.access_token;
+  const tokenOk = !!req.query.t && safeEqual(req.query.t, o.access_token);
+  if (tokenOk && req.user && !o.user_id && o.email && o.email.toLowerCase() === req.user.email.toLowerCase()) {
+    db.prepare("UPDATE orders SET user_id = ? WHERE id = ? AND user_id IS NULL").run(req.user.id, o.id);
+  }
   return owner || tokenOk || isAdmin(req.user) ? o : null;
 }
 
 api.post("/orders", async (req, res) => {
-  if (limit(`order:${req.ip}`, 30, 3600e3)) return bad(res, "Trop de commandes, réessayez plus tard.", 429);
+  if (limit(`order:${req.ip}`, 30, 3600e3) || limit("order:all", 600, 3600e3)) return bad(res, "Trop de commandes, réessayez plus tard.", 429);
   const c = req.body.customer || {};
   const customer = {
     name: clean(c.name, 80), email: clean(c.email, 120).toLowerCase(), phone: clean(c.phone, 30),
@@ -346,12 +375,16 @@ function customJSON(r, withToken = false) {
 function findCustomFor(req) {
   const r = db.prepare("SELECT * FROM custom_requests WHERE number = ?").get(clean(req.params.number, 40));
   if (!r) return null;
-  const ok = (req.user && r.user_id === req.user.id) || (req.query.t && String(req.query.t) === r.access_token) || isAdmin(req.user);
+  const tokenOk = !!req.query.t && safeEqual(req.query.t, r.access_token);
+  if (tokenOk && req.user && !r.user_id && r.email && r.email.toLowerCase() === req.user.email.toLowerCase()) {
+    db.prepare("UPDATE custom_requests SET user_id = ? WHERE id = ? AND user_id IS NULL").run(req.user.id, r.id);
+  }
+  const ok = (req.user && r.user_id === req.user.id) || tokenOk || isAdmin(req.user);
   return ok ? r : null;
 }
 
 api.post("/custom-requests", (req, res) => {
-  if (limit(`custom:${req.ip}`, 10, 3600e3)) return bad(res, "Trop de demandes, réessayez plus tard.", 429);
+  if (limit(`custom:${req.ip}`, 10, 3600e3) || limit("custom:all", 150, 3600e3)) return bad(res, "Trop de demandes, réessayez plus tard.", 429);
   const b = req.body || {}, c = b.customer || {};
   const name = clean(c.name, 80), phone = clean(c.phone, 30), email = clean(c.email, 120).toLowerCase() || (req.user?.email ?? "");
   if (!name) return bad(res, "Indiquez votre nom.");
@@ -437,11 +470,18 @@ api.use((err, _req, res, _next) => {
 });
 
 app.get("/{*page}", (req, res, next) => {
-  if (/^\/(css|js|images|api)\//.test(req.path) || /\.[a-z0-9]+$/i.test(req.path)) return next();
+  if (/^\/(css|js|images|api)\//.test(req.path) || /\.[a-z0-9]+$/i.test(req.path) || /\/\./.test(req.path)) return next();
   res.sendFile(resolve(root, "index.html"));
 });
 
-app.listen(PORT, () => {
+app.use((_req, res) => res.status(404).type("text").send("Page introuvable"));
+app.use((err, _req, res, _next) => {
+  if (err.status && err.status < 500) return res.status(err.status).type("text").send("Requête invalide");
+  console.error(err);
+  res.status(500).type("text").send("Erreur serveur");
+});
+
+app.listen(PORT, HOST, () => {
   console.log(`Bidi Studio → ${BASE_URL}  (paiement en ligne : ${paymentMode()})`);
-  if (!process.env.ADMIN_EMAILS) console.log("Astuce : ajoutez ADMIN_EMAILS dans .env pour accéder à la page /admin");
+  if (!db.prepare("SELECT 1 FROM users WHERE is_admin = 1").get()) console.log("Astuce : créez votre compte sur le site puis lancez « npm run admin -- add votre@email » pour accéder à /admin");
 });
