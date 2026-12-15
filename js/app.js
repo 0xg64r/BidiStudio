@@ -922,6 +922,7 @@
     if (query.get("vue") === "sur-mesure") return adminCustom(seq);
     if (query.get("vue") === "produits") return adminProducts(seq);
     if (query.get("vue") === "securite") return adminSecurity(seq);
+    if (query.get("vue") === "clients") return adminUsers(seq);
     let data;
     try { data = await apiFetch(`/admin/orders${st ? `?status=${encodeURIComponent(st)}` : ""}`); }
     catch (e) { if (seq === routeSeq) app.innerHTML = `<div class="container section"><p class="notice notice-error">${esc(e.message)}</p></div>`; return; }
@@ -1725,8 +1726,56 @@
         : `<div class="empty-state"><p>Aucune demande sur mesure${st ? " avec ce statut" : ""} pour le moment.</p></div>`}
       </div>`;
   }
-  const adminSwitch = (cur) => `<div class="seg admin-seg"><a href="/admin" class="${cur === "orders" ? "active" : ""}">Commandes</a><a href="/admin?vue=sur-mesure" class="${cur === "sur-mesure" ? "active" : ""}">Sur mesure</a><a href="/admin?vue=produits" class="${cur === "produits" ? "active" : ""}">Produits</a><a href="/admin?vue=securite" class="${cur === "securite" ? "active" : ""}">Sécurité</a></div>
+  const adminSwitch = (cur) => `<div class="seg admin-seg"><a href="/admin" class="${cur === "orders" ? "active" : ""}">Commandes</a><a href="/admin?vue=sur-mesure" class="${cur === "sur-mesure" ? "active" : ""}">Sur mesure</a><a href="/admin?vue=produits" class="${cur === "produits" ? "active" : ""}">Produits</a><a href="/admin?vue=clients" class="${cur === "clients" ? "active" : ""}">Clients</a><a href="/admin?vue=securite" class="${cur === "securite" ? "active" : ""}">Sécurité</a></div>
     ${me?.twoFactor ? "" : `<p class="notice notice-warn">${icon("lock")} <span>Votre compte administrateur n'a pas la double authentification. <a href="/compte/securite">L'activer maintenant</a></span></p>`}`;
+
+  async function adminUsers(seq) {
+    let data;
+    try { data = await apiFetch("/admin/users"); }
+    catch (e) { if (seq === routeSeq) app.innerHTML = `<div class="container section"><p class="notice notice-error">${esc(e.message)}</p></div>`; return; }
+    if (seq !== routeSeq) return;
+    const { users } = data;
+    const week = users.filter((u) => Date.now() - toDate(u.createdAt) < 7 * 864e5).length;
+    const buyers = users.filter((u) => u.orders > 0).length;
+    const waLink = (u) => `https://wa.me/216${u.phone.replace(/\D/g, "").slice(-8)}?text=${encodeURIComponent(`Bonjour ${u.name}, c'est Bidi Studio.`)}`;
+    app.innerHTML = `
+      <div class="page-head"><div class="container">${crumbs([["Administration"]])}<h1>Clients</h1></div></div>
+      <div class="container section-sm">
+        ${adminSwitch("clients")}
+        <div class="stats-row">
+          <div class="stat"><span>Comptes</span><strong>${users.length}</strong></div>
+          <div class="stat"><span>Nouveaux (7 jours)</span><strong>${week}</strong></div>
+          <div class="stat"><span>Ont commandé</span><strong>${buyers}</strong></div>
+        </div>
+        <div class="ap-tools"><input class="input" id="usSearch" type="search" placeholder="Rechercher un nom, un email, un téléphone…"></div>
+        ${users.length ? `<div class="us-list">${users.map((u) => `
+          <details class="admin-order us-row" data-q="${esc(norm(`${u.name} ${u.email} ${u.phone} ${u.city}`))}">
+            <summary>
+              <span class="us-avatar" aria-hidden="true">${esc((u.name.trim()[0] || "?").toUpperCase())}</span>
+              <span class="ao-client"><strong>${esc(u.name)} ${u.isAdmin ? `<span class="pill pill-ok">admin${u.twoFactor ? " · 2FA" : ""}</span>` : ""}</strong><small>${esc(u.email)}</small></span>
+              <span class="ao-num"><strong>${esc(u.phone || "—")}</strong><small>${esc(u.city || "Ville non renseignée")}</small></span>
+              <span class="ao-total"><strong>${plural(u.orders, "commande")}</strong><small>${u.paid ? `${fmt(u.paid)} payés` : u.customs ? `${u.customs} demande${u.customs > 1 ? "s" : ""} sur mesure` : "—"}</small></span>
+              <span class="ao-num us-date"><strong>Inscrit le ${fmtDate(u.createdAt)}</strong><small>${u.lastLogin ? `Vu le ${fmtDateTime(u.lastLogin)}` : "Pas de connexion récente"}</small></span>
+            </summary>
+            <div class="ao-body us-body">
+              <div class="ao-info">
+                <p><strong>Adresse :</strong> ${esc(u.address || "—")}${u.city ? `, ${esc(u.city)}` : ""}</p>
+                <p><strong>Email :</strong> <a href="mailto:${esc(u.email)}">${esc(u.email)}</a>${u.phone ? `<br><strong>Téléphone :</strong> <a href="tel:${esc(u.phone.replace(/\s/g, ""))}">${esc(u.phone)}</a>` : ""}</p>
+              </div>
+              <div class="ao-info">${u.phone ? `<a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="${esc(waLink(u))}">${icon("whatsapp")} Écrire sur WhatsApp</a>` : ""}</div>
+            </div>
+          </details>`).join("")}</div>
+          <p class="empty-state" id="usEmpty" hidden>Aucun client ne correspond à cette recherche.</p>`
+        : `<div class="empty-state"><p>Aucun compte client pour le moment.</p></div>`}
+      </div>`;
+  }
+  document.addEventListener("input", (e) => {
+    if (e.target.id !== "usSearch") return;
+    const q = norm(e.target.value.trim());
+    let shown = 0;
+    $$(".us-row").forEach((r) => { r.hidden = !!q && !r.dataset.q.includes(q); if (!r.hidden) shown++; });
+    if ($("#usEmpty")) $("#usEmpty").hidden = shown > 0;
+  });
 
   const EVENT_LABEL = {
     login: "Connexion", login_failed: "Échec de connexion", login_2fa_failed: "Code 2FA refusé", register: "Nouveau compte",

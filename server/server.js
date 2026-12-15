@@ -177,6 +177,22 @@ api.post("/me/2fa/disable", requireUser, (req, res) => {
   res.json({ user: publicUser(db.prepare("SELECT * FROM users WHERE id = ?").get(u.id)) });
 });
 
+api.get("/admin/users", requireAdmin, (_req, res) => {
+  const rows = db.prepare(`
+    SELECT u.id, u.name, u.email, u.phone, u.city, u.address, u.created_at, u.is_admin, u.totp_secret IS NOT NULL AS tfa,
+      (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS orders,
+      (SELECT COALESCE(SUM(total), 0) FROM orders o WHERE o.user_id = u.id AND o.payment_status = 'paid') AS paid,
+      (SELECT COUNT(*) FROM custom_requests c WHERE c.user_id = u.id) AS customs,
+      (SELECT MAX(at) FROM security_events e WHERE e.user_id = u.id AND e.type = 'login') AS last_login
+    FROM users u ORDER BY u.id DESC LIMIT 1000`).all();
+  res.json({
+    users: rows.map((u) => ({
+      name: u.name, email: u.email, phone: u.phone, city: u.city, address: u.address, createdAt: u.created_at,
+      isAdmin: u.is_admin === 1, twoFactor: !!u.tfa, orders: u.orders, paid: u.paid / 1000, customs: u.customs, lastLogin: u.last_login,
+    })),
+  });
+});
+
 api.get("/admin/security-events", requireAdmin, (req, res) => {
   const type = clean(req.query.type, 40);
   const rows = type
