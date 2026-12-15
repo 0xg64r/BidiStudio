@@ -161,6 +161,12 @@ const PRODUCTS = [
     description: "Porte-clés avec boule 8, dé, boule rayée et cœur rouge en argile.",
     features: { Matière: "Argile peinte, anneau métal" },
   },
+  {
+    id: "bijou-sac-aventure", ref: "BS-310", name: "Bijou de sac Aventure", price: null, category: "porte-cles", custom: true, isNew: true,
+    images: img("bijou-sac-aventure"),
+    description: "Chaîne argentée et ses cinq charms en argile peints à la main : boussole, étoile 444, montagne enneigée, haltère et petit ordinateur. Composez le vôtre avec les symboles qui vous ressemblent.",
+    features: { Matière: "Argile peinte, chaîne et mousqueton argentés", Charms: "Boussole, étoile 444, montagne, haltère, ordinateur", Personnalisation: "Choix des charms" },
+  },
 
   {
     id: "boite-bijoux-lit", ref: "BS-401", name: "Boîte à bijoux Lit", price: null, category: "deco-cadeaux", isNew: true,
