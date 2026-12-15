@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import qrcode from "qrcode-generator";
 
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const STEP = 30;
@@ -45,5 +46,13 @@ export function verify(secret, code, lastStep = 0) {
 
 export const otpauthUrl = (secret, email) =>
   `otpauth://totp/${encodeURIComponent(`Bidi Studio:${email}`)}?secret=${secret}&issuer=${encodeURIComponent("Bidi Studio")}&digits=6&period=${STEP}`;
+
+export function qrDataUrl(text) {
+  const qr = qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  const svg = qr.createSvgTag({ cellSize: 6, margin: 4, scalable: true });
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
 
 export const _codeAt = (secret, step) => codeAt(decode(secret), step);

@@ -9,7 +9,7 @@ import {
   hashPassword, checkLogin, createSession, destroySession, loadUser, revokeOtherSessions,
   requireUser, requireAdmin, publicUser, isAdmin, verifyPassword, safeEqual, MAX_PASSWORD, passwordProblem,
 } from "./auth.js";
-import { newSecret, verify as verifyTotp, otpauthUrl } from "./totp.js";
+import { newSecret, verify as verifyTotp, otpauthUrl, qrDataUrl } from "./totp.js";
 import { logEvent } from "./security.js";
 import { paymentMode, initPayment, getPayment } from "./konnect.js";
 
@@ -150,7 +150,9 @@ api.post("/me/2fa/setup", requireUser, (req, res) => {
   if (req.user.totp_secret) return bad(res, "La double authentification est déjà active.");
   const secret = newSecret();
   db.prepare("UPDATE users SET totp_pending = ? WHERE id = ?").run(secret, req.user.id);
-  res.json({ secret, url: otpauthUrl(secret, req.user.email) });
+  const url = otpauthUrl(secret, req.user.email);
+  res.set("Cache-Control", "no-store");
+  res.json({ secret, url, qr: qrDataUrl(url) });
 });
 
 api.post("/me/2fa/enable", requireUser, (req, res) => {

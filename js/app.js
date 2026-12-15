@@ -982,8 +982,13 @@
       <h2>Double authentification</h2>
       <ol class="tfa-steps">
         <li>Installez <strong>Google Authenticator</strong>, <strong>Microsoft Authenticator</strong> ou <strong>2FAS</strong> sur votre téléphone.</li>
-        <li>Sur ce téléphone : <a class="btn btn-outline btn-sm" href="${esc(setup.url)}">Ajouter à l'application</a><br>
-          ou ajoutez un compte manuellement avec cette clé :<code class="tfa-key">${esc(setup.secret.match(/.{1,4}/g).join(" "))}</code></li>
+        <li>Dans l'application, touchez <strong>+</strong> puis <strong>Scanner un code QR</strong> :
+          <div class="tfa-qr"><img src="${esc(setup.qr)}" alt="Code QR à scanner avec votre application d'authentification" width="220" height="220"></div>
+          <details class="tfa-alt"><summary>Impossible de scanner ?</summary>
+            <p>Sur le téléphone qui a l'application : <a class="btn btn-outline btn-sm" href="${esc(setup.url)}">Ajouter à l'application</a></p>
+            <p>Ou ajoutez un compte manuellement avec cette clé :<code class="tfa-key">${esc(setup.secret.match(/.{1,4}/g).join(" "))}</code></p>
+          </details>
+        </li>
         <li>Entrez le code à 6 chiffres affiché par l'application :</li>
       </ol>
       <form class="form narrow" id="tfaEnableForm" novalidate>

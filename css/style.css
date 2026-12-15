@@ -1062,3 +1062,8 @@ html.anim img.is-loaded { opacity: 1; }
   .us-date { grid-column: 2 / -1; }
   .us-body { grid-template-columns: 1fr; }
 }
+
+.tfa-qr { margin: .8rem 0 .4rem; width: 220px; padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 4px 16px rgba(0,0,0,.05); }
+.tfa-qr img { display: block; width: 100%; height: auto; image-rendering: pixelated; }
+.tfa-alt summary { cursor: pointer; color: var(--muted); font-size: .86rem; margin: .4rem 0; }
+.tfa-alt p { margin: .5rem 0; }
