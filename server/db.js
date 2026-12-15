@@ -99,6 +99,14 @@ db.exec(`
 const customCols = db.prepare("PRAGMA table_info(custom_requests)").all().map((c) => c.name);
 if (!customCols.includes("charms")) db.exec("ALTER TABLE custom_requests ADD COLUMN charms TEXT NOT NULL DEFAULT ''");
 
+db.exec(`CREATE TABLE IF NOT EXISTS product_overrides (
+  product_id TEXT PRIMARY KEY,
+  price      INTEGER,
+  old_price  INTEGER,
+  sold_out   INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+
 const userCols = db.prepare("PRAGMA table_info(users)").all().map((c) => c.name);
 if (!userCols.includes("is_admin")) {
   db.exec("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0");

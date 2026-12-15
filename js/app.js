@@ -917,6 +917,7 @@
     const seq = routeSeq, st = query.get("statut") || "";
     loading();
     if (query.get("vue") === "sur-mesure") return adminCustom(seq);
+    if (query.get("vue") === "produits") return adminProducts(seq);
     let data;
     try { data = await apiFetch(`/admin/orders${st ? `?status=${encodeURIComponent(st)}` : ""}`); }
     catch (e) { if (seq === routeSeq) app.innerHTML = `<div class="container section"><p class="notice notice-error">${esc(e.message)}</p></div>`; return; }
@@ -1012,7 +1013,7 @@
       try {
         await apiFetch(`/admin/orders/${encodeURIComponent(t.dataset.num)}`, { method: "PATCH", body: { [t.dataset.admin]: t.value } });
         toast(`${icon("check")} Commande ${esc(t.dataset.num)} mise à jour`, true);
-      } catch (err) { toast(esc(err.message)); }
+      } catch (err) { toast(err.message); }
     }
   });
 
@@ -1037,7 +1038,7 @@
         const q = el.dataset.t ? `?t=${encodeURIComponent(el.dataset.t)}` : "";
         const { payUrl } = await apiFetch(`/orders/${encodeURIComponent(el.dataset.payOrder)}/pay${q}`, { method: "POST", body: {} });
         location.href = payUrl;
-      } catch (err) { toast(esc(err.message)); el.disabled = false; }
+      } catch (err) { toast(err.message); el.disabled = false; }
     }
   }, true);
 
@@ -1565,7 +1566,7 @@
         const box = $("#uploadBox"); box.classList.add("has-file");
         $(".upload-full img")?.remove(); $(".upload-full").insertAdjacentHTML("afterbegin", `<img src="${studio.reference}" alt="Photo d'inspiration">`);
         saveStudio();
-      } catch (err) { toast(esc(err.message)); }
+      } catch (err) { toast(err.message); }
       t.value = "";
     }
   });
@@ -1668,13 +1669,112 @@
         : `<div class="empty-state"><p>Aucune demande sur mesure${st ? " avec ce statut" : ""} pour le moment.</p></div>`}
       </div>`;
   }
-  const adminSwitch = (cur) => `<div class="seg admin-seg"><a href="/admin" class="${cur === "orders" ? "active" : ""}">Commandes</a><a href="/admin?vue=sur-mesure" class="${cur === "sur-mesure" ? "active" : ""}">Sur mesure</a></div>`;
+  const adminSwitch = (cur) => `<div class="seg admin-seg"><a href="/admin" class="${cur === "orders" ? "active" : ""}">Commandes</a><a href="/admin?vue=sur-mesure" class="${cur === "sur-mesure" ? "active" : ""}">Sur mesure</a><a href="/admin?vue=produits" class="${cur === "produits" ? "active" : ""}">Produits</a></div>`;
+
+  let adminProductList = [];
+  const priceInput = (v) => (v === null || v === undefined ? "" : String(v));
+  function adminProductRow(p) {
+    const cat = catById[p.category]?.short || catById[p.category]?.name || "";
+    return `
+      <div class="ap-row${p.soldOut ? " is-out" : ""}" data-pid="${esc(p.id)}" data-cat="${esc(p.category)}" data-q="${esc(norm(`${p.name} ${p.ref}`))}">
+        <a class="ap-thumb" href="/produit/${esc(p.id)}" target="_blank" rel="noopener">${img(p.image, p.name)}</a>
+        <div class="ap-name"><strong>${esc(p.name)}</strong><small>${esc(p.ref)} · ${esc(cat)}${p.modified ? ` · <span class="ap-mod">modifié</span>` : ""}</small></div>
+        <label class="ap-field"><span>Prix (TND)</span><input class="input input-sm" data-ap="price" inputmode="decimal" placeholder="Sur demande" value="${esc(priceInput(p.price))}"></label>
+        <label class="ap-field"><span>Ancien prix <small>(promo)</small></span><input class="input input-sm" data-ap="oldPrice" inputmode="decimal" placeholder="—" value="${esc(priceInput(p.oldPrice))}"></label>
+        <label class="ap-stock"><input type="checkbox" data-ap="stock" ${p.soldOut ? "" : "checked"}><span class="switch" aria-hidden="true"></span><b>${p.soldOut ? "Épuisé" : "En stock"}</b></label>
+        <button type="button" class="ap-reset" data-ap-reset ${p.modified ? "" : "hidden"} title="Revenir aux valeurs d'origine">Réinitialiser</button>
+      </div>`;
+  }
+  async function adminProducts(seq) {
+    let data;
+    try { data = await apiFetch("/admin/products"); }
+    catch (e) { if (seq === routeSeq) app.innerHTML = `<div class="container section"><p class="notice notice-error">${esc(e.message)}</p></div>`; return; }
+    if (seq !== routeSeq) return;
+    adminProductList = data.products;
+    const out = adminProductList.filter((p) => p.soldOut).length, priced = adminProductList.filter((p) => p.price !== null).length;
+    app.innerHTML = `
+      <div class="page-head"><div class="container">${crumbs([["Administration"]])}<h1>Produits</h1></div></div>
+      <div class="container section-sm">
+        ${adminSwitch("produits")}
+        <div class="stats-row">
+          <div class="stat"><span>Produits</span><strong>${adminProductList.length}</strong></div>
+          <div class="stat"><span>Avec prix</span><strong id="apPriced">${priced}</strong></div>
+          <div class="stat"><span>Épuisés</span><strong id="apOut">${out}</strong></div>
+        </div>
+        <div class="ap-tools">
+          <input class="input" id="apSearch" type="search" placeholder="Rechercher un produit ou une référence…">
+          <select class="input" id="apCat"><option value="">Toutes les catégories</option>${CATEGORIES.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select>
+        </div>
+        <p class="small muted">Les changements sont enregistrés automatiquement et visibles tout de suite sur le site. Laissez le prix vide pour « Prix sur demande ».</p>
+        <div class="ap-list">${adminProductList.map(adminProductRow).join("")}</div>
+      </div>`;
+  }
+  function apStats() {
+    if ($("#apOut")) $("#apOut").textContent = adminProductList.filter((p) => p.soldOut).length;
+    if ($("#apPriced")) $("#apPriced").textContent = adminProductList.filter((p) => p.price !== null).length;
+  }
+  function applyLocal(id, v) {
+    const p = byId[id]; if (!p) return;
+    p.price = v.price; p.oldPrice = v.oldPrice ?? undefined; p.soldOut = v.soldOut;
+    renderCart();
+  }
+  const apBusy = new Map();
+  const apRowOf = (pid) => $$(".ap-row").find((r) => r.dataset.pid === pid);
+  async function saveProductRow(pid) {
+    if (apBusy.get(pid)) { apBusy.set(pid, "again"); return; }
+    const p = adminProductList.find((x) => x.id === pid), row = apRowOf(pid); if (!p || !row) return;
+    const num = (v) => { v = v.trim().replace(",", "."); return v === "" ? null : Number(v); };
+    const price = num($('[data-ap="price"]', row).value), oldPrice = num($('[data-ap="oldPrice"]', row).value);
+    const soldOut = !$('[data-ap="stock"]', row).checked;
+    if ([price, oldPrice].some((v) => v !== null && !(v >= 0))) { toast("Prix invalide : utilisez des chiffres, ex. 45 ou 32,5"); return; }
+    apBusy.set(pid, true); row.classList.add("saving");
+    let ok = false;
+    try {
+      await apiFetch(`/admin/products/${encodeURIComponent(pid)}`, { method: "PUT", body: { price, oldPrice, soldOut } });
+      Object.assign(p, { price, oldPrice, soldOut, modified: true });
+      applyLocal(pid, p); apStats(); ok = true;
+      toast(`${icon("check")} ${esc(p.name)} : enregistré`, true);
+    } catch (err) { toast(err.message); }
+    const again = apBusy.get(pid) === "again";
+    apBusy.delete(pid);
+    const live = apRowOf(pid);
+    if (again) { live?.classList.remove("saving"); return saveProductRow(pid); }
+    if (live && ok) {
+      const focused = document.activeElement?.closest?.(".ap-row") === live ? document.activeElement.dataset.ap : null;
+      live.outerHTML = adminProductRow(p);
+      if (focused) $(`[data-ap="${focused}"]`, apRowOf(pid))?.focus();
+    } else live?.classList.remove("saving");
+  }
+  document.addEventListener("change", (e) => {
+    const t = e.target, row = t.closest?.(".ap-row");
+    if (row && t.matches("[data-ap]")) saveProductRow(row.dataset.pid);
+    if (t.id === "apCat") apFilter();
+  });
+  document.addEventListener("input", (e) => { if (e.target.id === "apSearch") apFilter(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches?.(".ap-row input.input")) { e.preventDefault(); e.target.blur(); } });
+  function apFilter() {
+    const q = norm($("#apSearch")?.value || ""), c = $("#apCat")?.value || "";
+    $$(".ap-row").forEach((r) => { r.hidden = (q && !r.dataset.q.includes(q)) || (c && r.dataset.cat !== c); });
+  }
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-ap-reset]"); if (!b) return;
+    const row = b.closest(".ap-row"), p = adminProductList.find((x) => x.id === row.dataset.pid);
+    if (!p || !confirm(`Remettre « ${p.name} » à ses valeurs d'origine ?`)) return;
+    try {
+      await apiFetch(`/admin/products/${encodeURIComponent(p.id)}`, { method: "DELETE", body: {} });
+      Object.assign(p, p.original, { modified: false });
+      applyLocal(p.id, p);
+      row.outerHTML = adminProductRow(p);
+      apStats();
+      toast(`${icon("check")} Valeurs d'origine rétablies`, true);
+    } catch (err) { toast(err.message); }
+  });
 
   document.addEventListener("change", async (e) => {
     const t = e.target;
     if (!t.matches("[data-cadmin]")) return;
     try { await apiFetch(`/admin/custom-requests/${encodeURIComponent(t.dataset.num)}`, { method: "PATCH", body: { status: t.value } }); toast(`${icon("check")} Demande ${esc(t.dataset.num)} mise à jour`, true); }
-    catch (err) { toast(esc(err.message)); }
+    catch (err) { toast(err.message); }
   });
   document.addEventListener("submit", async (e) => {
     const f = e.target.closest("[data-quote-form]");
@@ -1682,7 +1782,7 @@
     e.preventDefault();
     const d = Object.fromEntries(new FormData(f));
     try { await apiFetch(`/admin/custom-requests/${encodeURIComponent(f.dataset.quoteForm)}`, { method: "PATCH", body: { quote: d.quote, adminNote: d.adminNote } }); toast(`${icon("check")} Devis enregistré`, true); }
-    catch (err) { toast(esc(err.message)); }
+    catch (err) { toast(err.message); }
   });
 
   function route() {
@@ -1915,8 +2015,8 @@
           ${PRODUCTS.some(discount) ? `<a href="/promotions">Promotions →</a>` : ""}
         </div>
       </div>`;
-    $("#navCats").outerHTML = CATEGORIES.map((c) => `<a href="/boutique/${esc(c.id)}" data-nav="cat-${esc(c.id)}">${esc(c.short || c.name)}</a>`).join("");
-    if (!PRODUCTS.some(discount)) $("#navPromo").remove();
+    if ($("#navCats")) $("#navCats").outerHTML = CATEGORIES.map((c) => `<a href="/boutique/${esc(c.id)}" data-nav="cat-${esc(c.id)}">${esc(c.short || c.name)}</a>`).join("");
+    if ($("#navPromo")) $("#navPromo").hidden = !PRODUCTS.some(discount);
     $("#footerCats").innerHTML = CATEGORIES.map((c) => `<li><a href="/boutique/${esc(c.id)}">${esc(c.name)}</a></li>`).join("") + `<li><a href="/nouveautes">Nouveautés</a></li>`;
     $("#mnavLinks").innerHTML = `
       <a href="/">Accueil</a>
@@ -2161,9 +2261,16 @@
   onScroll();
   (async () => {
     try {
-      const [cfg, who] = await Promise.all([apiFetch("/config"), apiFetch("/me")]);
+      const [cfg, who, state] = await Promise.all([apiFetch("/config"), apiFetch("/me"), apiFetch("/products/state").catch(() => null)]);
       server = { ok: true, config: cfg };
       me = who.user;
+      if (state?.products) {
+        for (const [id, o] of Object.entries(state.products)) {
+          const p = byId[id];
+          if (p) { p.price = o.price; p.oldPrice = o.oldPrice ?? undefined; p.soldOut = o.soldOut; }
+        }
+        renderNav(); renderCart();
+      }
       if (cfg.freeShippingFrom && !FREE_SHIPPING_FROM) {
         FREE_SHIPPING_FROM = cfg.freeShippingFrom;
         ANNOUNCEMENTS.unshift(`Livraison offerte dès ${fmt(FREE_SHIPPING_FROM)} d'achat`);

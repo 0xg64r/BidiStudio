@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { db, tx } from "./db.js";
-import { catalog, toMillimes, hasPrice } from "./catalog.js";
+import { catalog, overrides, baseProducts, toMillimes, hasPrice } from "./catalog.js";
 import {
   hashPassword, checkLogin, createSession, destroySession, loadUser, revokeOtherSessions,
   requireUser, requireAdmin, publicUser, isAdmin, verifyPassword, safeEqual, MAX_PASSWORD,
@@ -94,6 +94,11 @@ api.get("/config", (_req, res) => {
     deliveryFee: DELIVERY_FEE / 1000,
     freeShippingFrom: FREE_FROM === null ? null : FREE_FROM / 1000,
   });
+});
+
+api.get("/products/state", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ products: Object.fromEntries([...overrides()].map(([id, o]) => [id, { price: o.price, oldPrice: o.oldPrice, soldOut: o.soldOut }])) });
 });
 
 api.post("/auth/register", (req, res) => {
@@ -329,6 +334,49 @@ api.patch("/admin/orders/:number", requireAdmin, (req, res) => {
     paid_at = CASE WHEN ? = 'paid' THEN COALESCE(paid_at, datetime('now')) ELSE paid_at END, updated_at = datetime('now') WHERE id = ?`)
     .run(status || null, pay || null, pay || null, o.id);
   res.json({ order: orderJSON(db.prepare("SELECT * FROM orders WHERE id = ?").get(o.id)) });
+});
+
+api.get("/admin/products", requireAdmin, (_req, res) => {
+  const ov = overrides();
+  res.json({
+    products: [...baseProducts().values()].map((p) => {
+      const o = ov.get(p.id);
+      return {
+        id: p.id, ref: p.ref || "", name: p.name, category: p.category, image: p.images?.[0] || "",
+        price: o ? o.price : (typeof p.price === "number" ? p.price : null),
+        oldPrice: o ? o.oldPrice : (typeof p.oldPrice === "number" ? p.oldPrice : null),
+        soldOut: o ? o.soldOut : !!p.soldOut,
+        modified: !!o, updatedAt: o?.updatedAt || null,
+        original: { price: typeof p.price === "number" ? p.price : null, oldPrice: typeof p.oldPrice === "number" ? p.oldPrice : null, soldOut: !!p.soldOut },
+      };
+    }),
+  });
+});
+
+function parseTnd(v) {
+  if (v === null || v === undefined || v === "") return { ok: true, value: null };
+  const n = Number(String(v).replace(",", "."));
+  if (!Number.isFinite(n) || n < 0 || n >= 100000) return { ok: false };
+  return { ok: true, value: toMillimes(n) };
+}
+
+api.put("/admin/products/:id", requireAdmin, (req, res) => {
+  const p = baseProducts().get(clean(req.params.id, 80));
+  if (!p) return bad(res, "Produit introuvable.", 404);
+  const price = parseTnd(req.body.price), old = parseTnd(req.body.oldPrice);
+  if (!price.ok) return bad(res, "Prix invalide.");
+  if (!old.ok) return bad(res, "Ancien prix invalide.");
+  if (old.value !== null && (price.value === null || old.value <= price.value)) return bad(res, "L'ancien prix doit être plus élevé que le prix actuel.");
+  if (typeof req.body.soldOut !== "boolean") return bad(res, "Disponibilité invalide.");
+  db.prepare(`INSERT INTO product_overrides (product_id, price, old_price, sold_out, updated_at) VALUES (?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(product_id) DO UPDATE SET price = excluded.price, old_price = excluded.old_price, sold_out = excluded.sold_out, updated_at = excluded.updated_at`)
+    .run(p.id, price.value, old.value, req.body.soldOut ? 1 : 0);
+  res.json({ ok: true });
+});
+
+api.delete("/admin/products/:id", requireAdmin, (req, res) => {
+  db.prepare("DELETE FROM product_overrides WHERE product_id = ?").run(clean(req.params.id, 80));
+  res.json({ ok: true });
 });
 
 const UPLOADS = resolve(root, process.env.UPLOADS_DIR || "data/uploads");
