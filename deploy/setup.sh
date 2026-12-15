@@ -38,6 +38,11 @@ FREE_SHIPPING_FROM=
 KONNECT_API_KEY=
 KONNECT_WALLET_ID=
 KONNECT_ENV=sandbox
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USER=
+SMTP_PASS=
+MAIL_FROM=Bidi Studio <no-reply@bidistudio.shop>
 ENV
   echo "→ Fichier .env créé (nano /opt/bidi/.env pour Konnect plus tard)."
   echo "→ Administrateur : créez votre compte sur le site, puis : cd /opt/bidi && npm run admin -- add votre@email"

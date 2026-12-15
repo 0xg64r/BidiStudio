@@ -39,6 +39,7 @@
     bag: '<path d="M5 8h14l-1.2 12.5H6.2L5 8Z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>',
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
     close: '<path d="M6 6l12 12M18 6 6 18"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
     chevDown: '<path d="m6 9 6 6 6-6"/>',
     chevUp: '<path d="m6 15 6-6 6 6"/>',
@@ -694,6 +695,43 @@
       </div>`;
   }
 
+  async function pageVerifyEmail() {
+    const token = query.get("token") || "";
+    history.replaceState(null, "", "/confirmer-email");
+    document.title = "Confirmation de l'email — Bidi Studio";
+    const seq = routeSeq;
+    loading();
+    let ok = false, msg = "";
+    if (!server.ok) msg = "Le service est momentanément indisponible. Réessayez plus tard.";
+    else if (!token) msg = "Ce lien est incomplet. Ouvrez le lien reçu par email.";
+    else {
+      try { const r = await apiFetch("/auth/verify-email", { method: "POST", body: { token } }); ok = true; if (r.user) { me = r.user; updateAccountUI(); } }
+      catch (e) { msg = e.message; }
+    }
+    if (seq !== routeSeq) return;
+    app.innerHTML = `
+      <div class="container section cm-done">
+        <div class="cm-done-card">
+          <div class="cm-check${ok ? "" : " is-bad"}">${icon(ok ? "check" : "close")}</div>
+          <h1>${ok ? "Email confirmé !" : "Lien non valable"}</h1>
+          <p class="muted">${ok ? "Merci ! Votre adresse email est confirmée. Vous pouvez suivre vos commandes depuis votre compte." : esc(msg)}</p>
+          <div class="cm-done-actions">
+            ${me ? `<a class="btn btn-primary" href="/compte">Mon compte</a>` : `<a class="btn btn-primary" href="/connexion">Se connecter</a>`}
+            <a class="btn btn-outline" href="/boutique">Découvrir la boutique</a>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  const verifyBanner = () => me && !me.emailVerified && server.config?.mailEnabled ? `
+    <p class="notice notice-warn" id="verifyBanner">${icon("mail")} <span>Confirmez votre adresse email : nous avons envoyé un lien à <strong>${esc(me.email)}</strong>. Pensez à vérifier vos spams. <button type="button" class="link-btn" data-resend-verify>Renvoyer l'email</button></span></p>` : "";
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-resend-verify]"); if (!b) return;
+    b.disabled = true;
+    try { await apiFetch("/me/verify-email/resend", { method: "POST", body: {} }); toast(`${icon("check")} Email envoyé à ${esc(me.email)}`, true); }
+    catch (err) { toast(err.message); b.disabled = false; }
+  });
+
   async function pageAccount(sub) {
     if (!server.ok) return needServer();
     if (!me) return go("/connexion?next=compte", true);
@@ -710,6 +748,7 @@
         </nav>
         <section class="account-body" id="accountBody"></section>
       </div>`;
+    if (verifyBanner()) $(".account").insertAdjacentHTML("beforebegin", `<div class="container">${verifyBanner()}</div>`);
     const body = $("#accountBody");
     if (sub === "profil") {
       body.innerHTML = `
@@ -1031,7 +1070,9 @@
       if (f.id === "loginForm" || f.id === "registerForm") {
         const r = await apiFetch(f.id === "loginForm" ? "/auth/login" : "/auth/register", { method: "POST", body: d });
         me = r.user; updateAccountUI();
-        toast(`${icon("check")} ${f.id === "loginForm" ? "Bon retour" : "Bienvenue"}, ${esc(me.name.split(" ")[0])} !`, true);
+        toast(f.id === "registerForm" && server.config?.mailEnabled
+          ? `${icon("check")} Bienvenue ! Un email de confirmation vous a été envoyé.`
+          : `${icon("check")} ${f.id === "loginForm" ? "Bon retour" : "Bienvenue"}, ${esc(me.name.split(" ")[0])} !`, true);
         await claimPending();
         go(`/${safeNext(query.get("next"))}`);
       } else if (f.id === "profileForm") {
@@ -1757,7 +1798,7 @@
           <details class="admin-order us-row" data-q="${esc(norm(`${u.name} ${u.email} ${u.phone} ${u.city}`))}">
             <summary>
               <span class="us-avatar" aria-hidden="true">${esc((u.name.trim()[0] || "?").toUpperCase())}</span>
-              <span class="ao-client"><strong>${esc(u.name)} ${u.isAdmin ? `<span class="pill pill-ok">admin${u.twoFactor ? " · 2FA" : ""}</span>` : ""}</strong><small>${esc(u.email)}</small></span>
+              <span class="ao-client"><strong>${esc(u.name)} ${u.isAdmin ? `<span class="pill pill-ok">admin${u.twoFactor ? " · 2FA" : ""}</span>` : ""}</strong><small>${esc(u.email)} ${u.emailVerified ? `<span class="verified" title="Email confirmé">✓</span>` : `<span class="unverified">non confirmé</span>`}</small></span>
               <span class="ao-num"><strong>${esc(u.phone || "—")}</strong><small>${esc(u.city || "Ville non renseignée")}</small></span>
               <span class="ao-total"><strong>${plural(u.orders, "commande")}</strong><small>${u.paid ? `${fmt(u.paid)} payés` : u.customs ? `${u.customs} demande${u.customs > 1 ? "s" : ""} sur mesure` : "—"}</small></span>
               <span class="ao-num us-date"><strong>Inscrit le ${fmtDate(u.createdAt)}</strong><small>${u.lastLogin ? `Vu le ${fmtDateTime(u.lastLogin)}` : "Pas de connexion récente"}</small></span>
@@ -1786,9 +1827,10 @@
     login: "Connexion", login_failed: "Échec de connexion", login_2fa_failed: "Code 2FA refusé", register: "Nouveau compte",
     password_changed: "Mot de passe modifié", password_change_failed: "Échec changement de mot de passe",
     "2fa_enabled": "2FA activée", "2fa_disabled": "2FA désactivée",
+    email_verified: "Email confirmé", verify_sent: "Email de confirmation envoyé", email_failed: "Échec d'envoi d'email",
     admin_product: "Produit modifié", admin_order: "Commande modifiée", admin_custom: "Demande sur mesure modifiée",
   };
-  const EVENT_BAD = new Set(["login_failed", "login_2fa_failed", "password_change_failed", "2fa_disabled"]);
+  const EVENT_BAD = new Set(["login_failed", "login_2fa_failed", "password_change_failed", "2fa_disabled", "email_failed"]);
   async function adminSecurity(seq) {
     const type = query.get("type") || "";
     let data;
@@ -1973,6 +2015,7 @@
     else if (seg === "commande") pageOrder(arg);
     else if (seg === "admin") pageAdmin();
     else if (seg === "sur-mesure") pageCustom();
+    else if (seg === "confirmer-email") pageVerifyEmail();
     else pageNotFound();
 
     $$("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === seg || (seg === "boutique" && a.dataset.nav === `cat-${arg}`)));

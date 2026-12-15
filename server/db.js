@@ -131,6 +131,16 @@ db.exec(`CREATE TABLE IF NOT EXISTS security_events (
 );
 CREATE INDEX IF NOT EXISTS security_events_at ON security_events(at)`);
 
+if (!db.prepare("PRAGMA table_info(users)").all().some((c) => c.name === "email_verified_at")) {
+  db.exec("ALTER TABLE users ADD COLUMN email_verified_at TEXT");
+}
+db.exec(`CREATE TABLE IF NOT EXISTS email_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose    TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+)`);
+
 export const sha256 = (s) => createHash("sha256").update(String(s)).digest("hex");
 
 if (db.prepare("PRAGMA user_version").get().user_version < 1) {

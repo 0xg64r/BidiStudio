@@ -99,7 +99,10 @@ export function requireAdmin(req, res, next) {
 
 export const publicUser = (u) => u && ({
   id: u.id, email: u.email, name: u.name, phone: u.phone, city: u.city, address: u.address,
-  isAdmin: isAdmin(u), twoFactor: !!u.totp_secret, createdAt: u.created_at,
+  isAdmin: isAdmin(u), twoFactor: !!u.totp_secret, emailVerified: !!u.email_verified_at, createdAt: u.created_at,
 });
 
-setInterval(() => db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now()), 6 * 3600e3).unref();
+setInterval(() => {
+  db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
+  db.prepare("DELETE FROM email_tokens WHERE expires_at < ?").run(Date.now());
+}, 6 * 3600e3).unref();

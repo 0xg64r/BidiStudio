@@ -73,6 +73,22 @@ Activez ensuite la **double authentification** : Mon compte → Sécurité.
 - Le serveur Node n'écoute qu'en local (127.0.0.1) derrière Caddy, avec un service systemd isolé (lecture seule sauf `data/`).
 - Ne mettez jamais `.env`, `data/` ni de clé `.pem` sur GitHub ou sur le serveur web (déjà exclus).
 
+## Emails de confirmation
+
+À l'inscription, un email « Confirmer mon email » est envoyé (lien valable 48 h, renvoyable depuis Mon compte).
+Il faut un service d'envoi (Brevo, Resend, Mailjet…). Dans `/opt/bidi/.env` :
+
+```
+SMTP_HOST=smtp-relay.brevo.com
+SMTP_PORT=587
+SMTP_USER=identifiant-smtp
+SMTP_PASS=cle-smtp
+MAIL_FROM=Bidi Studio <no-reply@bidistudio.shop>
+```
+
+Ajoutez aussi les enregistrements DNS (SPF, DKIM) donnés par le service pour `bidistudio.shop`, sinon les emails arrivent en spam.
+Puis `sudo systemctl restart bidi`. Sans ces réglages, le lien est seulement écrit dans le journal du serveur.
+
 ## Activer le vrai paiement Konnect
 
 1. Créez un compte marchand sur https://dashboard.konnect.network (test : https://dashboard.sandbox.konnect.network).

@@ -11,6 +11,8 @@ import {
 } from "./auth.js";
 import { newSecret, verify as verifyTotp, otpauthUrl, qrDataUrl } from "./totp.js";
 import { logEvent } from "./security.js";
+import { mailEnabled, sendVerificationEmail } from "./mailer.js";
+import { sha256 } from "./db.js";
 import { paymentMode, initPayment, getPayment } from "./konnect.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -56,6 +58,7 @@ app.use((req, res, next) => {
 const statics = { maxAge: "1h", dotfiles: "deny", index: false, redirect: false };
 app.use("/css", express.static(resolve(root, "css"), statics));
 app.use("/js", express.static(resolve(root, "js"), statics));
+app.use(["/images/logo.png", "/images/logo-white.png"], (_req, res, next) => { res.set("Cross-Origin-Resource-Policy", "cross-origin"); next(); });
 app.use("/images", express.static(resolve(root, "images"), { ...statics, maxAge: "7d" }));
 app.get(["/", "/index.html"], (_req, res) => res.sendFile(resolve(root, "index.html")));
 
@@ -93,6 +96,7 @@ setInterval(() => {
 api.get("/config", (_req, res) => {
   res.json({
     paymentMode: paymentMode(),
+    mailEnabled: mailEnabled(),
     deliveryFee: DELIVERY_FEE / 1000,
     freeShippingFrom: FREE_FROM === null ? null : FREE_FROM / 1000,
   });
@@ -101,6 +105,38 @@ api.get("/config", (_req, res) => {
 api.get("/products/state", (_req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({ products: Object.fromEntries([...overrides()].map(([id, o]) => [id, { price: o.price, oldPrice: o.oldPrice, soldOut: o.soldOut }])) });
+});
+
+const VERIFY_HOURS = 48;
+function sendVerification(req, user) {
+  const token = randomBytes(32).toString("base64url");
+  db.prepare("DELETE FROM email_tokens WHERE user_id = ? AND purpose = 'verify'").run(user.id);
+  db.prepare("INSERT INTO email_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, ?, 'verify', ?)")
+    .run(sha256(token), user.id, Date.now() + VERIFY_HOURS * 3600e3);
+  const link = `${BASE_URL}/confirmer-email?token=${token}`;
+  sendVerificationEmail(user, link)
+    .then((sent) => sent && logEvent(req, "verify_sent", { user }))
+    .catch((e) => { console.error("[email]", e.message); logEvent(req, "email_failed", { user, detail: e.message.slice(0, 200) }); });
+}
+
+api.post("/auth/verify-email", (req, res) => {
+  if (limit(`verify:${req.ip}`, 30, 3600e3)) return bad(res, "Trop de tentatives, réessayez plus tard.", 429);
+  const token = clean(req.body.token, 100);
+  const row = token && db.prepare("SELECT * FROM email_tokens WHERE token_hash = ? AND purpose = 'verify'").get(sha256(token));
+  if (!row || row.expires_at < Date.now()) return bad(res, "Ce lien n'est plus valable. Demandez un nouvel email depuis votre compte.", 410);
+  db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, datetime('now')) WHERE id = ?").run(row.user_id);
+  db.prepare("DELETE FROM email_tokens WHERE user_id = ? AND purpose = 'verify'").run(row.user_id);
+  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(row.user_id);
+  logEvent(req, "email_verified", { user });
+  res.json({ ok: true, user: req.user?.id === user.id ? publicUser(user) : null });
+});
+
+api.post("/me/verify-email/resend", requireUser, (req, res) => {
+  if (req.user.email_verified_at) return bad(res, "Votre adresse email est déjà confirmée.");
+  if (!mailEnabled()) return bad(res, "L'envoi d'emails n'est pas encore activé sur la boutique.", 503);
+  if (limit(`resend:${req.user.id}`, 3, 3600e3)) return bad(res, "Email déjà envoyé plusieurs fois : vérifiez vos spams, ou réessayez dans une heure.", 429);
+  sendVerification(req, req.user);
+  res.json({ ok: true });
 });
 
 api.post("/auth/register", (req, res) => {
@@ -116,6 +152,7 @@ api.post("/auth/register", (req, res) => {
     .run(email, hashPassword(password), name, phone);
   const id = Number(lastInsertRowid);
   logEvent(req, "register", { user: { id, email } });
+  sendVerification(req, { id, email, name });
   createSession(res, id);
   res.status(201).json({ user: publicUser(db.prepare("SELECT * FROM users WHERE id = ?").get(id)) });
 });
@@ -181,7 +218,7 @@ api.post("/me/2fa/disable", requireUser, (req, res) => {
 
 api.get("/admin/users", requireAdmin, (_req, res) => {
   const rows = db.prepare(`
-    SELECT u.id, u.name, u.email, u.phone, u.city, u.address, u.created_at, u.is_admin, u.totp_secret IS NOT NULL AS tfa,
+    SELECT u.id, u.name, u.email, u.phone, u.city, u.address, u.created_at, u.is_admin, u.totp_secret IS NOT NULL AS tfa, u.email_verified_at,
       (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) AS orders,
       (SELECT COALESCE(SUM(total), 0) FROM orders o WHERE o.user_id = u.id AND o.payment_status = 'paid') AS paid,
       (SELECT COUNT(*) FROM custom_requests c WHERE c.user_id = u.id) AS customs,
@@ -190,7 +227,7 @@ api.get("/admin/users", requireAdmin, (_req, res) => {
   res.json({
     users: rows.map((u) => ({
       name: u.name, email: u.email, phone: u.phone, city: u.city, address: u.address, createdAt: u.created_at,
-      isAdmin: u.is_admin === 1, twoFactor: !!u.tfa, orders: u.orders, paid: u.paid / 1000, customs: u.customs, lastLogin: u.last_login,
+      isAdmin: u.is_admin === 1, twoFactor: !!u.tfa, emailVerified: !!u.email_verified_at, orders: u.orders, paid: u.paid / 1000, customs: u.customs, lastLogin: u.last_login,
     })),
   });
 });
